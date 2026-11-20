@@ -1,0 +1,42 @@
+{
+  "version": "2.08",
+  "notebook_sha256": "f95e26df22d59758d457127f7a8cec761010d13353266233b1201935710fd2ef",
+  "checks": {
+    "well_and_addon_tests": 14,
+    "first_record_tests": 8,
+    "signal_tests": 18,
+    "incomplete_design_tests": 6,
+    "launcher_tests": 10
+  },
+  "passed": 56,
+  "failed": 0,
+  "available_private_cases": [
+    {
+      "case": "customer_16",
+      "designs": 93,
+      "wells_verified": 93,
+      "selected_service_rows": [
+        5,
+        6,
+        7,
+        9,
+        11,
+        12
+      ],
+      "notes_retained": true
+    },
+    {
+      "case": "customer_17",
+      "designs": 93,
+      "wells_verified": 93
+    },
+    {
+      "case": "customer_18",
+      "expected_failure": true
+    }
+  ],
+  "limitations": [
+    "Older unavailable private fixtures were not rerun.",
+    "OX40 Excel clipping issue remains unconfirmed; this release normalizes wells and maps add-ons."
+  ]
+}

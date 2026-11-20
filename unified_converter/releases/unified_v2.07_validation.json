@@ -1,0 +1,24 @@
+{
+  "version": "2.07",
+  "draft": true,
+  "published": false,
+  "notebook_sha256": "3ae56acd7642bf23e2cf90dc705fc28b445e6ddfe5a5cfbd469867987dc052db",
+  "checks": {
+    "incomplete_design_tests": 6,
+    "first_record_tests": 8,
+    "signal_tests": 18,
+    "launcher_tests": 10
+  },
+  "passed": 42,
+  "failed": 0,
+  "real_fixtures": {
+    "customer_16": "93 OX40 source records verified",
+    "customer_17": "93 supplied OX40 output records verified",
+    "customer_18": "Expected missing VH at O4; report download and Colab message verified; no workbook exported"
+  },
+  "limitations": [
+    "Older private fixtures were not available and were not rerun.",
+    "OX40 Excel display issue remains unconfirmed.",
+    "No VH sequence was inferred or fabricated."
+  ]
+}

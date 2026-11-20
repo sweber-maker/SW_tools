@@ -8,3 +8,5 @@
 - Any 3rd/4th construct anywhere in a v4.2 workbook rejects all normal template conversions. Offer a separate, audited DNA-only construct table; never reverse translate protein, duplicate existing Kozak/leader sequences, or silently export a partially failed construct set.
 - Keep raw customer regression workbooks, sequences, contact data and converted customer outputs outside GitHub. Commit fixture catalogs/hashes and sanitized test results; missing private fixtures must not count as passing tests.
 - The row-1, 22-column Sequence intake format is input-only and routes to EC_upload only. Do not add v3.1/v4.2 outputs for it unless the user requests them; retain extra-construct rejection/DNA-fallback policy.
+- Output well positions use 96-well coordinates A1–H12. Convert numeric positions 1–96 in column-major order (1=A1, 2=B1, 8=H1, 9=A2); preserve plate identity.
+- For v4.2 to v3.1, map occupied add-ons to appropriate service cells using exact target dropdown options; preserve ambiguous/unmapped requests and source notes in notes columns.

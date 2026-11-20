@@ -53,29 +53,26 @@ class LauncherTests(unittest.TestCase):
         literals={node.targets[0].id:ast.literal_eval(node.value) for node in tree.body if isinstance(node,ast.Assign) and isinstance(node.targets[0],ast.Name) and node.targets[0].id in ('RELEASE_SOURCES','RUNTIME_SOURCE')}
         with zipfile.ZipFile(io.BytesIO(PACKAGE)) as z:
             current=json.loads(z.read('sources.json'))
+            expected=dict(literals['RELEASE_SOURCES'])
             if 'signals' in current:
-                self.assertEqual(current['signals'],(ROOT/'signals_v2_05.py').read_text())
-                self.assertEqual(current['ec_engine'],(ROOT/'ec_engine_v2_05.py').read_text())
-                self.assertEqual(current['v3_engine'],(ROOT/'v3_engine_v2_05.py').read_text().replace("VERSION = '2.05'","VERSION = '"+VERSION+"'",1))
+                expected['signals']=(ROOT/'signals_v2_05.py').read_text()
+                expected['ec_engine']=(ROOT/('ec_engine_v2_'+VERSION.split('.')[1]+'.py' if VERSION in ('2.07','2.08') else 'ec_engine_v2_05.py')).read_text()
+                expected['v3_engine']=(ROOT/'v3_engine_v2_08.py').read_text() if VERSION=='2.08' else (ROOT/'v3_engine_v2_05.py').read_text().replace("VERSION = '2.05'","VERSION = '"+VERSION+"'",1)
                 if 'intake' in current:
-                    self.assertEqual(current['intake'],(ROOT/'intake_v2_06.py').read_text())
-                    self.assertEqual(current['routing'],(ROOT/'routing_v2_06.py').read_text())
-                    self.assertEqual(z.read('runtime.py').decode(),(ROOT/'runtime_v2_06.py').read_text())
-                    del current['intake'];current['routing']=literals['RELEASE_SOURCES']['routing']
-                else:self.assertEqual(z.read('runtime.py').decode(),(ROOT/('runtime_v2_06.py' if 'intake' in current else 'runtime_v2_05.py')).read_text())
-                if 'intake' in current:
-                    self.assertEqual(current['intake'],(ROOT/'intake_v2_06.py').read_text())
-                    self.assertEqual(current['routing'],(ROOT/'routing_v2_06.py').read_text())
-                    del current['intake'];current['routing']=literals['RELEASE_SOURCES']['routing']
-                # Remaining template assets and extra-construct rules remain frozen.
-                del current['signals']
-                current['v3_engine']=literals['RELEASE_SOURCES']['v3_engine']
-                current['ec_engine']=literals['RELEASE_SOURCES']['ec_engine']
+                    expected['intake']=(ROOT/'intake_v2_06.py').read_text()
+                    expected['routing']=(ROOT/'routing_v2_06.py').read_text().replace('VERSION = "2.06"','VERSION = "'+VERSION+'"',1)
+                    runtime='runtime_v2_08.py' if VERSION=='2.08' else 'runtime_v2_06.py'
+                else:
+                    expected['routing']=expected['routing'].replace('VERSION = "2.03"','VERSION = "'+VERSION+'"',1)
+                    runtime='runtime_v2_05.py'
+                for key in ('wells','addons'):
+                    if key in current:expected[key]=(ROOT/(key+'_v2_08.py')).read_text()
+                self.assertEqual(z.read('runtime.py').decode(),(ROOT/runtime).read_text())
             else:
-                current['v3_engine']=current['v3_engine'].replace("VERSION = '"+VERSION+"'","VERSION = '2.03'",1)
+                expected['v3_engine']=expected['v3_engine'].replace("VERSION = '2.03'","VERSION = '"+VERSION+"'",1)
+                expected['routing']=expected['routing'].replace('VERSION = "2.03"','VERSION = "'+VERSION+'"',1)
                 self.assertEqual(z.read('runtime.py').decode(),literals['RUNTIME_SOURCE'])
-            current['routing']=current['routing'].replace('VERSION = "'+VERSION+'"','VERSION = "2.03"',1)
-            self.assertEqual(current,literals['RELEASE_SOURCES'])
+            self.assertEqual(current,expected)
     def test_real_startup_registers_upload_controls(self):
         namespace,callbacks,fetch,install,display=self.execute()
         self.assertEqual(namespace['_engine']['VERSION'],VERSION);self.assertEqual(len(callbacks),1)

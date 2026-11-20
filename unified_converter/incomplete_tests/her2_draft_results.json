@@ -1,0 +1,14 @@
+{
+  "version": "2.07",
+  "draft": true,
+  "case": "customer_18",
+  "source_sha256": "e4657d1e9d99eb33b099163f4d238fc7206815bca593bd963ec50a1d62283de9",
+  "status": "expected_validation_failure",
+  "named_designs": 1,
+  "missing_primary_cell": "Antibody Designs!O4",
+  "populated_secondary_cell": "Antibody Designs!V4",
+  "partial_workbooks": 0,
+  "colab_displays_missing_cell": true,
+  "report_download_available": true,
+  "input_bytes_preserved": true
+}

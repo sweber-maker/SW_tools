@@ -1,14 +1,20 @@
-# Unified intake converter — version 2.06
+# Unified intake converter — version 2.08
 
 [Open START_HERE in Google Colab](https://colab.research.google.com/github/sweber-maker/SW_tools/blob/main/START_HERE.ipynb)
 
-Click ▶ once, then drag one or multiple XLSX/CSV files into the upload area or click **Choose files**. Each upload gets its own ZIP named `original upload_converted_v2.06.zip`; every generated file inside retains that source name and release version. The new 3.5 KB launcher loads a checksum-verified runtime package after ▶, avoiding the huge embedded code line in older notebooks. See [the 2.04 launcher notes](LAUNCHER_V2_04.md). The 2.05 signal-field corrections are described below; output filenames identify version 2.05.
+Click ▶ once, then drag one or multiple XLSX/CSV files into the upload area or click **Choose files**. Each upload gets its own ZIP named `original upload_converted_v2.08.zip`; every generated file inside retains that source name and release version. The new 3.5 KB launcher loads a checksum-verified runtime package after ▶, avoiding the huge embedded code line in older notebooks. See [the 2.04 launcher notes](LAUNCHER_V2_04.md). The release retains the 2.05 signal-field corrections described below.
+
+## Wells, add-ons and validation in 2.08
+
+Output wells use A1–H12 (numeric 1=A1, 2=B1, 8=H1, 9=A2, 96=H12). Selected v4.2 add-ons map to v3.1 service fields using exact template dropdown options; uncertain requests, scope qualifiers and unsupported metadata remain in notes. Missing VH sequences fail with the specific cell shown in Colab. See [release details](RELEASE_V2_08.md).
+
+All 56 automated checks pass. The three available private cases verify both 93-record OX40 workbooks and the expected missing-VH failure for HER2. Older private fixtures were unavailable and were not rerun for 2.08. See [validation](releases/unified_v2.08_validation.json) and [available-case results](format_tests/real_cases_v2_08_results.json).
 
 ## Input-only Sequence intake in 2.06
 
 The row-1, 22-column Sequence table (such as `incyte_test.xlsx`) is now an **input-only EC_upload route**. Detection uses headers, not filenames. It does not generate v3.1/v4.2 outputs or expose an output in the source layout. The 100-antibody fixture retains all 200 primary sequences and signal DNA. See [format rules and test evidence](INPUT_ONLY_V2_06.md).
 
-All 17 new-format tests, 18 signal tests, 10 launcher checks and 15 private customer cases pass. [Release validation](releases/unified_v2.06_validation.json) records the tested notebook hash; [customer outcomes](Twist_Unified_Intake_Converter_v2.06_customer_test_results.json) contain no raw customer data.
+At release 2.06, all 17 new-format tests, 18 signal tests, 10 launcher checks and 15 private customer cases passed. [Release validation](releases/unified_v2.06_validation.json) records the tested notebook hash; [customer outcomes](Twist_Unified_Intake_Converter_v2.06_customer_test_results.json) contain no raw customer data.
 
 ## Leader DNA fix in 2.05
 
@@ -18,7 +24,7 @@ All 18 signal tests, 10 launcher checks and 14 real-file cases pass, including a
 
 ## Real-file regression set
 
-[The 15-file customer case list](customer_cases.json) now covers 12 v4.2 forms, two existing v3.1 forms and one row-1 Sequence intake. **All 15 pass** their expected conversion/rejection checks. The initial 12 files retain 1,330 normal design rows, including the duplicate IL2 upload. The Summit file has nine three-construct and three two-construct rows: both normal formats are rejected and a separate 33-construct DNA list is verified, with every supplied Kozak/leader prefix already present. See the [customer results](Twist_Unified_Intake_Converter_v2.03_customer_test_results.json) and [release report](Twist_Unified_Intake_Converter_v2.03_test_report.md).
+[The customer case list](customer_cases.json) contains 18 fixtures, including the OX40 input/output pair and incomplete HER2 case. The first 15 passed their expected checks at release 2.06; the three available additions were checked for 2.08. The initial 12 files retain 1,330 normal design rows, including the duplicate IL2 upload. The Summit file has nine three-construct and three two-construct rows: both normal formats are rejected and a separate 33-construct DNA list is verified, with every supplied Kozak/leader prefix already present. See the [customer results](Twist_Unified_Intake_Converter_v2.03_customer_test_results.json) and [release report](Twist_Unified_Intake_Converter_v2.03_test_report.md).
 
 The SK case adds 64 paired designs with amino-acid inserts and a source-defined 51-base Twist leader.
 

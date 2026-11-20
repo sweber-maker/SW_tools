@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.08
+
+- Canonicalize populated output wells to A1–H12 across EC, v3.1 and v4.2 routes; numeric 1–96 counts down A–H before advancing columns. Preserve plate identity and reject invalid coordinates.
+- Map occupied v4.2 characterization add-ons and settings assays to v3.1 service requests using exact template dropdown options. Retain scope qualifiers, antigen metadata, ambiguous selections and unmatched requests in notes.
+- Preserve conflicting requests in notes without choosing Yes; nanoDSF-only does not authorize DLS, and BLI binning does not become SPR binning.
+
+## 2.07 (draft; unpublished)
+
+- Reject named v4.2 rows with a missing VH sequence before EC parsing can silently discard them; report the exact source cell and explain when a VL sequence is present. Reject sequence rows without an antibody name.
+- Show the actual validation failure in Colab alongside the downloadable report. Do not reinterpret a VL-only submission as VH or fabricate missing sequence.
+- HER2 upload reproduces the missing-O4 failure; existing OX40 input/output retain all 93 records.
+
 ## 2.06
 
 - Add the header-detected, input-only row-1 Sequence intake format (22 v4.2-like columns). Produce EC_upload only.

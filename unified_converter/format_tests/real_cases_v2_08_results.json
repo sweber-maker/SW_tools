@@ -1,0 +1,30 @@
+{
+  "version": "2.08",
+  "draft": true,
+  "results": [
+    {
+      "case": "customer_16",
+      "designs": 93,
+      "wells_verified": 93,
+      "selected_service_rows": [
+        5,
+        6,
+        7,
+        9,
+        11,
+        12
+      ],
+      "notes_retained": true
+    },
+    {
+      "case": "customer_17",
+      "designs": 93,
+      "wells_verified": 93
+    },
+    {
+      "case": "customer_18",
+      "expected_failure": true
+    }
+  ],
+  "privacy": "No raw sequences or customer workbook contents included."
+}

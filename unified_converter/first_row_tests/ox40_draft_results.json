@@ -1,0 +1,38 @@
+{
+  "version": "2.06",
+  "scope": "Draft investigation of reported missing row 4; no production code changed or published",
+  "cases": [
+    {
+      "id": "customer_16",
+      "format": "v42",
+      "status": "passed",
+      "records": 93,
+      "checks": {
+        "designs": 93,
+        "sequence_records_verified": 93,
+        "order_notes_verified": 0,
+        "missing_required_order_choices": 0
+      }
+    },
+    {
+      "id": "customer_17",
+      "format": "v31",
+      "status": "passed",
+      "records": 93,
+      "checks": {
+        "designs": 93,
+        "sequence_records_verified": 93,
+        "order_notes_verified": 0,
+        "missing_required_order_choices": 0
+      }
+    }
+  ],
+  "supplied_pair_comparison": {
+    "input_records": 93,
+    "output_records": 93,
+    "all_names_chain_names_and_primary_sequences_match": true,
+    "fresh_conversion_row4_matches_supplied_output": true
+  },
+  "display_check": "LibreOffice PDF preview shows first record; Microsoft Excel display not yet verified",
+  "limitation": "The reported visual defect has not been reproduced. Awaiting clarification of the display or affected cells."
+}

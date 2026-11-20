@@ -158,6 +158,34 @@
       "ec_only": true,
       "source_header_row": 1,
       "source_first_data_row": 2
+    },
+    {
+      "id": "customer_16",
+      "filename": "Antibodies custom form v4.2_OX40_SW.xlsx",
+      "sha256": "8f979f58d58a383b4e2279a9eaf3dfc39b287ab5257389b19da70e6eeb74405d",
+      "format": "v42",
+      "designs": 93,
+      "extra_constructs": false,
+      "ec_workbooks": 1
+    },
+    {
+      "id": "customer_17",
+      "filename": "Antibodies custom form v4.2_OX40_SW_converted_v2.06_v3.1.xlsx",
+      "sha256": "b48f1a32db2e1386193b77e08c3f3c7f0b9db281f9a5a103d95b70bfdbe1c8e5",
+      "format": "v31",
+      "designs": 93,
+      "extra_constructs": false,
+      "ec_workbooks": 0
+    },
+    {
+      "id": "customer_18",
+      "filename": "Antibodies custom form v4.2_HER2_1-chain_SW.xlsx",
+      "sha256": "e4657d1e9d99eb33b099163f4d238fc7206815bca593bd963ec50a1d62283de9",
+      "format": "v42",
+      "designs": 1,
+      "extra_constructs": false,
+      "ec_workbooks": 0,
+      "expected_error": "Antibody Designs!O4: Construct 1 / VH sequence is missing"
     }
   ]
 }

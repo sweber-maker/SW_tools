@@ -3,6 +3,7 @@ import argparse, collections, csv, hashlib, io, json, re, sys, unittest, zipfile
 from pathlib import Path
 import openpyxl
 from engine import load_engine
+from wells_v2_08 import well96
 from run_tests import RecordedResult
 
 ROOT=Path(__file__).resolve().parent
@@ -40,14 +41,14 @@ def validate_source_and_output(source,content,case):
         other_pairs=[(ord(a)-65,ord(b)-65) for a,b in [('A','A'),('B','B'),('L','I'),('N','K'),('S','P'),('U','R')]]
         for original,converted in zip(raw,rows):
             for a,b in other_pairs:
-                if a in (0,1):require(canonical(original[a])==canonical(converted[b]),'Source plate/well preserved')
+                if a in (0,1):require(canonical(well96(original[a]) if a==1 else original[a])==canonical(converted[b]),'Source plate/well preserved')
                 else:check_signal(original[a],converted[b])
     else:
         raw=[row for row in source['Sequence'].iter_rows(min_row=4,max_col=19,values_only=True) if occupied(row[2])]
         actual=[(canonical(r[2]),canonical(r[5]),sequence(r[11]),canonical(r[12]),sequence(r[18])) for r in rows]
         wanted=[(canonical(r[2]),canonical(r[5]),sequence(r[11]),canonical(r[12]),sequence(r[18])) for r in raw]
         for original,converted in zip(raw,rows):
-            for col in (0,1):require(canonical(original[col])==canonical(converted[col]),'Existing v3.1 coordinates preserved')
+            for col in (0,1):require(canonical(well96(original[col]) if col==1 else original[col])==canonical(converted[col]),'Existing v3.1 coordinates preserved')
             for col in (8,10,15,17):check_signal(original[col],converted[col])
         if 'Additional Service Requests' in source.sheetnames:
             for row in source['Additional Service Requests'].iter_rows(min_row=3,max_col=3):
@@ -152,7 +153,7 @@ def validate_intake_output(source,bundle,case,engine):
             elif column in (11,13,18,20):require(sequence(original[column])==sequence(converted[headers[key]-1]),'Literal signal DNA bases preserved')
             else:require(canonical(original[column])==canonical(converted[headers[key]-1]),'Names and both inserts preserved in original order')
         for column,key in ((0,'plate'),(1,'well')):
-            if occupied(original[column]):require(canonical(original[column])==canonical(converted[headers[key]-1]),'Explicit source plate/well coordinates preserved')
+            if occupied(original[column]):require(canonical(well96(original[column]) if column==1 else original[column])==canonical(converted[headers[key]-1]),'Explicit source plate/well identity preserved with canonical well formatting')
         for key in ('vhkozaksequencedna','vhleadersequencedna','vlkozaksequencedna','vlleadersequencedna'):
             require(bool(re.fullmatch('[ACGT]+',sequence(converted[headers[key]-1]))),'EC signal fields contain literal DNA')
     plate_count=len({canonical(row[headers['plate']-1]) for row in generated})
@@ -165,7 +166,7 @@ def validate_intake_output(source,bundle,case,engine):
     return {'designs':len(rows),'ec_records_verified':len(generated),'primary_chain_sequences_preserved':len(rows)*2,'signal_fields_verified':len(rows)*4,'ec_plate_count':plate_count,'ec_only':True}
 
 if __name__=='__main__':
-    p=argparse.ArgumentParser();group=p.add_mutually_exclusive_group(required=True);group.add_argument('--manifest',type=Path);group.add_argument('--fixtures-dir',type=Path);p.add_argument('--output-dir',type=Path,required=True);p.add_argument('--notebook',type=Path,default=ROOT/'Twist_Unified_Intake_Converter_v2.06.ipynb');args=p.parse_args()
+    p=argparse.ArgumentParser();group=p.add_mutually_exclusive_group(required=True);group.add_argument('--manifest',type=Path);group.add_argument('--fixtures-dir',type=Path);p.add_argument('--output-dir',type=Path,required=True);p.add_argument('--notebook',type=Path,default=ROOT.parent/'START_HERE.ipynb');args=p.parse_args()
     catalogue=json.loads((ROOT/'customer_cases.json').read_text())['cases']
     if args.manifest:
         locations={r['id']:Path(r['path']) for r in json.loads(args.manifest.read_text())}
@@ -189,7 +190,12 @@ if __name__=='__main__':
                     require(bundle.testzip() is None,'ZIP integrity')
                     files=bundle.namelist();require(all(name.startswith(Path(case['filename']).stem+'_converted_v'+VERSION) for name in files),'Source filename and release version on every artifact')
                     report=list(csv.DictReader(io.StringIO(bundle.read(next(name for name in files if name.endswith('_report.csv'))).decode('utf-8-sig'))))
-                    if case['extra_constructs']:
+                    if case.get('expected_error'):
+                        require(all(row['Status']=='FAILED' for row in report),'Incomplete source must fail explicitly')
+                        require(any(case['expected_error'] in row['Detail'] for row in report),'Report identifies the missing source cell')
+                        require(not any(name.endswith('.xlsx') for name in files),'Failed source exports no partial workbook')
+                        checks={'expected_validation_failure':True,'partial_workbooks':0};ec=[]
+                    elif case['extra_constructs']:
                         checks=validate_fallback(source,bundle,case,N,blob,inspection)
                         ec=[]
                     elif case.get('ec_only'):

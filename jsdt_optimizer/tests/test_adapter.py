@@ -232,19 +232,88 @@ def _run(input_path, tmp, stem):
     wb = load_workbook(out / f"{stem}_optimized.xlsx")
     summary = {row[0]: row[1] for row in wb["Summary"].iter_rows(values_only=True) if row[0]}
     rows = list(wb["Results"].iter_rows(values_only=True))
-    return summary, rows[0], rows[1:]
+    return summary, rows[0], rows[1:], out
+
+
+def _results_by_name(header, rows):
+    iN = header.index("Name"); iS = header.index("Optimized Sequence"); iO = header.index("Optimized ORF")
+    return {str(r[iN]): (r[iS], r[iO]) for r in rows}
 
 
 def test_end_to_end_mgf(tmp_path):
     p = _mgf(seqs=[("VH%d" % i, "GAGTCACGTGCAAAGATCACGACATCGACTACAAG") for i in range(5)])
-    summary, _hdr, rows = _run(p, tmp_path, "mgf")
+    summary, _hdr, rows, _out = _run(p, tmp_path, "mgf")
     assert summary["Successful"] == 5 and summary["Failed"] == 0
     assert all("E. coli" in str(r) for r in rows)
 
 
 def test_end_to_end_genepools_cho(tmp_path):
     p = _genepools(host="CHO", aa_rows=[("%d" % i, "actcgcggcc", "EVQLVESGGGLVQPGGSLRL", "gcggccgca") for i in range(5)])
-    summary, hdr, rows = _run(p, tmp_path, "gp")
+    summary, hdr, rows, _out = _run(p, tmp_path, "gp")
     assert summary["Successful"] == 5 and summary["Failed"] == 0
     host_col = hdr.index("Kazusa Host Organism")
     assert all("Cricetulus griseus" in str(r[host_col]) for r in rows)
+
+
+# --------------------------------------------------------------------------- #
+# Filled order-form echo output (the additional MGF / Gene Pools DNA form)
+# --------------------------------------------------------------------------- #
+def test_mgf_filled_form_swaps_aa_for_dna_and_flips_designator(tmp_path):
+    from openpyxl import load_workbook
+    # AA input so the swapped column is reverse-translated DNA, not a copy.
+    p = _mgf(dna_or_aa="AA", seqs=[("A1", "EVQLVESGGGLVQPGGSLRL"),
+                                   ("A2", "QVQLVQSGAEVKKPGSSVKV")])
+    _summary, hdr, rows, out = _run(p, tmp_path, "mgf")
+    form = out / "mgf_optimized_form.xlsx"
+    assert form.exists(), "filled MGF form was not written"
+    rmap = _results_by_name(hdr, rows)
+    wb = load_workbook(form)
+    ws = next(s for s in wb.worksheets if "sequence input" in s.title.lower())
+    order = next(s for s in wb.worksheets if "order design" in s.title.lower())
+    # Designator flipped to DNA (the list is now DNA).
+    assert str(order["D10"].value).strip().upper() == "DNA"
+    written = 0
+    for r in range(3, ws.max_row + 1):
+        name = ws.cell(r, 1).value
+        seq = ws.cell(r, 2).value
+        if not (seq and str(seq).strip()):
+            break
+        written += 1
+        # Column B is now the Optimized ORF (DNA only, flanks stay in the order tab).
+        assert str(seq).strip() == str(rmap[str(name).strip()][1])
+        assert set(str(seq).strip()) <= set("ACGT")
+    assert written == 2
+
+
+def test_genepools_filled_dna_tab_concatenates_flanks(tmp_path):
+    from openpyxl import load_workbook
+    from Bio.Seq import Seq
+    aa_rows = [("1", "actcgcggcc", "EVQLVESGGGLVQPGGSLRL", "gcggccgca"),
+               ("2", "actcgcggcc", "QVQLVQSGAEVKKPGSSVKV", "gcggccgca")]
+    p = _genepools(host="E. coli", aa_rows=aa_rows)
+    _summary, hdr, rows, out = _run(p, tmp_path, "gp")
+    form = out / "gp_optimized_form.xlsx"
+    assert form.exists(), "filled Gene Pools form was not written"
+    rmap = _results_by_name(hdr, rows)
+    want = {r[0]: (r[1], r[2], r[3]) for r in aa_rows}
+    wb = load_workbook(form)
+    dna = next(s for s in wb.worksheets if s.title.lower() == "dna sequence input")
+    aa = next(s for s in wb.worksheets if s.title.lower() == "aa sequence input")
+    assert dna.cell(1, 1).value == "Name" and dna.cell(1, 2).value == "Sequence"
+    # AA input tab is left intact.
+    assert aa.cell(2, 3).value == "EVQLVESGGGLVQPGGSLRL"
+    written = 0
+    for r in range(2, dna.max_row + 1):
+        name = dna.cell(r, 1).value
+        seq = dna.cell(r, 2).value
+        if not (seq and str(seq).strip()):
+            break
+        written += 1
+        full = str(seq).strip()
+        # DNA tab holds the full construct = Optimized Sequence (flank5 + ORF + flank3).
+        assert full == str(rmap[str(name).strip()][0])
+        f5, orf_aa, f3 = want[str(name).strip()]
+        assert full.upper().startswith(f5.upper()) and full.upper().endswith(f3.upper())
+        core = full.upper()[len(f5):len(full) - len(f3)]
+        assert str(Seq(core).translate(to_stop=False)).rstrip("*") == orf_aa.rstrip("*")
+    assert written == 2

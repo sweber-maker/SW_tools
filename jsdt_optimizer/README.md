@@ -1,7 +1,7 @@
-# JSDT Optimizer — v2.18
+# JSDT Optimizer — v2.19
 
 Fast codon optimization / reverse-translation tool. `worker.py` is the engine; the
-Colab notebook (`JSDT_Optimizer_Colab_v2.18.ipynb`) is a thin loader that embeds the
+Colab notebook (`JSDT_Optimizer_Colab_v2.19.ipynb`) is a thin loader that embeds the
 engine as a gzip+base64 blob plus the Colab run cell.
 
 > The engine source lives only here (and historically as a Drive Colab notebook). Keep
@@ -27,6 +27,24 @@ For the two order forms the adapter normalizes everything into the engine's cano
 columns (`Name, Fixed 5' DNA flank, Sequence (AA or DNA), Fixed 3' DNA flank,
 RE Sites to Avoid, Organism of Expression`), then the existing per-row pipeline runs
 unchanged.
+
+### Outputs
+
+Every run writes the results workbook (`<stem>_optimized.xlsx`), the sequence list
+(`<stem>_optimized_list.xlsx`), and — when enabled — a parquet export. **New in v2.19:**
+when the input is an MGF or Gene Pools order form, the run *also* writes the submitted
+form back out with the optimized DNA in place, as `<stem>_optimized_form.xlsx`:
+
+- **MGF** — the `Sequence Input` tab's Sequence column is swapped to each variant's
+  optimized **ORF DNA** (the constant flanks stay in their order-tab cells), and the
+  order tab's `DNA or AA VARIANT SEQUENCES?` field is set to `DNA`.
+- **Gene Pools** — the empty `DNA Sequence Input` tab is filled with `Name` + the full
+  construct **5′ flank + optimized ORF + 3′ flank**; the `AA Sequence Input` tab is left
+  intact.
+
+The original results/list outputs are unchanged — this is an additional file, bundled
+into the same download ZIP. Rows that fail optimization keep their name/position with a
+blank sequence cell; the failure reason is in the results workbook as always.
 
 **Gene-pool CSV note:** only columns A and C–G are read
 (`id, organism, flank_five, sequence, flank_three, patterns_to_avoid`). Column B

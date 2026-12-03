@@ -1,5 +1,32 @@
 # JSDT Optimizer — Changelog
 
+## 2.19
+
+Added an optional second output for order-form inputs: the submitted form itself,
+re-emitted with the optimized DNA dropped in. The CSV/XLSX results, list and summary
+outputs are unchanged, and the flat-template path is unaffected.
+
+### Added
+- **Filled order-form output** (`<input-stem>_optimized_form.xlsx`). When the input is
+  an MGF or Gene Pools order form, the optimizer now also writes a copy of that same
+  form with the optimized DNA in place:
+  - **MGF** — the `Sequence Input` tab's Sequence column is swapped (row-for-row) to
+    each variant's optimized **ORF DNA**; the constant flanks stay in their order-tab
+    cells, and the order tab's `DNA or AA VARIANT SEQUENCES?` field is set to `DNA`.
+  - **Gene Pools** — the (previously empty) `DNA Sequence Input` tab is filled with
+    `Name` + the full construct **5′ flank + optimized ORF + 3′ flank**; the
+    `AA Sequence Input` tab is left intact.
+  Rows that fail optimization keep their name/position with a blank sequence cell (the
+  failure is reported in the main results as before). The file is bundled into the same
+  download ZIP automatically, and its path is reported in the job status as `form_file`.
+
+### Notes
+- Validated end-to-end on the MGF (1,688 seqs) and Gene Pools (2,000 seqs) forms: every
+  written sequence matches the engine's optimized output, all MGF cells are pure ACGT,
+  Gene Pools constructs start/end with the per-row flanks and back-translate to the input
+  AA, and the designator flips correctly. Two synthetic end-to-end tests cover the new
+  output (28 tests total, all offline).
+
 ## 2.18
 
 Added three input formats and an offline CHO codon table. No change to the optimization

@@ -5,7 +5,7 @@ input_worksheet = ""  # optional exact XLSX worksheet name; blank = auto-select
 
 
 import re, io, os, math, random, itertools, time, zipfile
-JSDT_VERSION = "2.18"  # keep in sync with build_notebook.py / CHANGELOG
+JSDT_VERSION = "2.19"  # keep in sync with build_notebook.py / CHANGELOG
 
 from collections import defaultdict, Counter
 import pandas as pd
@@ -1709,6 +1709,113 @@ def input_to_csv(path, output_csv):
     return output_csv
 
 
+def _mgf_data_start_row(ws):
+    """Row index of the first MGF 'Sequence Input' data row (just below the
+    Name/Sequence header). Mirrors the detection in _adapt_submission_form."""
+    for r in ws.iter_rows(min_row=1, max_row=5, min_col=1, max_col=2):
+        b = r[1] if len(r) > 1 else None
+        if b is not None and _norm_label(b.value) == "sequence":
+            return b.row + 1
+    return 2
+
+
+def _write_submission_form_output(original_path, kind, captures, out_path):
+    """Write a filled copy of the original MGF / Gene Pools order form.
+
+    This is an *additional* output (the CSV/XLSX results and list are unchanged).
+    It reproduces the submitted form with the optimized DNA dropped in:
+
+      * MGF        -- the 'Sequence Input' tab Sequence column (B) is replaced,
+                      row-for-row, with each variant's Optimized ORF (DNA only;
+                      the constant flanks stay in their order-tab cells). The
+                      order tab's 'DNA or AA VARIANT SEQUENCES?' field is set to
+                      'DNA' since the list is now DNA.
+      * Gene Pools -- the (previously empty) 'DNA Sequence Input' tab is filled
+                      with Name + the full construct 5' flank + optimized ORF +
+                      3' flank. The 'AA Sequence Input' tab is left intact.
+
+    `captures` is one record per input sequence row, in input order, each a dict
+    with keys name/full/orf/failed. Rows that failed optimization get a blank
+    sequence cell (the name/position is preserved; the failure is reported in the
+    main results). Returns the number of sequence rows written.
+    """
+    from openpyxl import load_workbook
+    wb = load_workbook(original_path)  # full load preserves every other tab + formatting
+    try:
+        n = len(captures)
+        written = 0
+        if kind == "mgf":
+            ws = _sheet_by_name(wb, "sequence input")
+            if ws is None:
+                raise ValueError("MGF form: 'Sequence Input' tab not found for output.")
+            data_start = _mgf_data_start_row(ws)
+            k = blanks = 0
+            r = data_start
+            while k < n:
+                name = ws.cell(row=r, column=1).value
+                seq = ws.cell(row=r, column=2).value
+                name_s = "" if name is None else str(name).strip()
+                seq_s = "" if seq is None else str(seq).strip()
+                if not seq_s:
+                    if not name_s:
+                        blanks += 1
+                        if blanks >= 50:
+                            break
+                    r += 1
+                    continue
+                blanks = 0
+                cap = captures[k]; k += 1
+                ws.cell(row=r, column=2).value = "" if cap["failed"] else cap["orf"]
+                written += 1
+                r += 1
+            # The list is now DNA; reflect that on the order tab's designator cell.
+            order = _sheet_by_name(wb, "order design")
+            if order is not None:
+                for row in order.iter_rows(min_row=1, max_row=80, min_col=2, max_col=4):
+                    if _norm_label(row[0].value).find("dna or aa") != -1:
+                        row[2].value = "DNA"  # column D holds the value
+                        break
+        elif kind == "genepools":
+            ws_aa = _sheet_by_name(wb, "aa sequence input")
+            ws_dna = _sheet_by_name(wb, "dna sequence input")
+            if ws_aa is None or ws_dna is None:
+                raise ValueError("Gene Pools form: AA/DNA Sequence Input tab not found for output.")
+            ws_dna.cell(row=1, column=1).value = "Name"
+            ws_dna.cell(row=1, column=2).value = "Sequence"
+            k = blanks = 0
+            r = 2        # AA tab data starts at row 2
+            out_r = 2    # DNA tab data starts at row 2
+            while k < n:
+                name = ws_aa.cell(row=r, column=1).value
+                flank5 = ws_aa.cell(row=r, column=2).value
+                orf = ws_aa.cell(row=r, column=3).value
+                flank3 = ws_aa.cell(row=r, column=4).value
+                name_s = "" if name is None else str(name).strip()
+                orf_s = "" if orf is None else str(orf).strip()
+                f5s = "" if flank5 is None else str(flank5).strip()
+                f3s = "" if flank3 is None else str(flank3).strip()
+                if not orf_s:
+                    if not name_s and not f5s and not f3s:
+                        blanks += 1
+                        if blanks >= 50:
+                            break
+                    r += 1
+                    continue
+                blanks = 0
+                cap = captures[k]; k += 1
+                ws_dna.cell(row=out_r, column=1).value = name
+                ws_dna.cell(row=out_r, column=2).value = "" if cap["failed"] else cap["full"]
+                out_r += 1
+                written += 1
+                r += 1
+        else:
+            raise ValueError(f"Unknown submission form kind: {kind!r}")
+        wb.save(out_path)
+        return written
+    finally:
+        wb.close()
+
+
 def complexity_diagnostics(seq, cfg):
     """Return penalty and explicit violations for full-length DNA (including flanks)."""
     issues = []
@@ -1963,9 +2070,19 @@ def run_job(input_csv, out_dir, status_path, settings_path, output_stem):
     force_complexity = bool(cfg.get("force_complexity", False))
     original_xlsx = input_csv if input_csv.suffix.lower() == ".xlsx" else None
     custom_usage = None
+    form_kind = None  # 'mgf' / 'genepools' when the input is a Twist order form
     if original_xlsx:
         converted = input_csv.with_name(input_csv.stem + "_sequence_input.csv")
         input_csv = input_to_csv(input_csv, converted)
+        try:
+            from openpyxl import load_workbook as _lwb
+            _wbk = _lwb(original_xlsx, read_only=True, data_only=True)
+            try:
+                form_kind = _detect_submission_form(_wbk)
+            finally:
+                _wbk.close()
+        except Exception:
+            form_kind = None
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     total = count_csv_rows(input_csv)
@@ -2023,6 +2140,14 @@ def run_job(input_csv, out_dir, status_path, settings_path, output_stem):
         "Kazusa Host Organism", "Optimized Sequence", "Optimized ORF",
         "Success/Failure", "Reason for Failure",
     ]
+
+    # Order-form echo output: collect one optimized DNA per input row (in order)
+    # so we can re-emit the submitted MGF / Gene Pools form filled with DNA.
+    form_captures = [] if form_kind in ("mgf", "genepools") else None
+    if form_captures is not None:
+        _idx_name = result_headers.index("Name") if "Name" in result_headers else None
+        _idx_full = result_headers.index("Optimized Sequence")
+        _idx_orf = result_headers.index("Optimized ORF")
 
     # ---- Set up worker context, then create the pool EARLY (before output
     # workbooks exist) so forked children never inherit openpyxl temp files. ----
@@ -2110,6 +2235,23 @@ def run_job(input_csv, out_dir, status_path, settings_path, output_stem):
 
     def _consume(res):
         nonlocal success, failed, min_oligo_length, max_oligo_length, ws_complexity
+        if form_captures is not None:
+            # One form row per input row: prefer the first successful variant.
+            chosen = None
+            for rec in res["records"]:
+                if not rec["failed"]:
+                    chosen = rec
+                    break
+            if chosen is None and res["records"]:
+                chosen = res["records"][0]
+            if chosen is not None:
+                v = chosen["values"]
+                form_captures.append({
+                    "name": (v[_idx_name] if _idx_name is not None else ""),
+                    "full": v[_idx_full],
+                    "orf": v[_idx_orf],
+                    "failed": bool(chosen["failed"]),
+                })
         for rec in res["records"]:
             append_result(rec["values"])
             if rec["failed"]:
@@ -2198,10 +2340,26 @@ def run_job(input_csv, out_dir, status_path, settings_path, output_stem):
         "Original inputs + translated Kazusa host + optimized sequence + one success/failure column + failure reason."])
     wb.save(summary_path)
 
+    # Additional output: the submitted order form, re-emitted with optimized DNA.
+    form_file = None
+    if form_captures:
+        form_path = out_dir / f"{output_stem}_optimized_form.xlsx"
+        try:
+            n_written = _write_submission_form_output(
+                str(original_xlsx), form_kind, form_captures, str(form_path))
+            form_file = str(form_path)
+            print(f"Filled {form_kind} order form written: {form_path.name} "
+                  f"({n_written} sequences)")
+        except Exception as e:
+            print(f"WARNING: could not write filled {form_kind} order form: {brief_error(e)}")
+            form_file = None
+
     elapsed = time.time() - start
     emit(status_path, state="done", current=success+failed, total=total,
          success=success, failed=failed, rate=(success+failed)/max(elapsed,1e-9),
-         elapsed=elapsed, list_file=str(list_path), summary_file=str(summary_path), parquet_file=str(parquet_path) if export_parquet else None,
+         elapsed=elapsed, list_file=str(list_path), summary_file=str(summary_path),
+         parquet_file=str(parquet_path) if export_parquet else None,
+         form_file=form_file,
          message="Complete")
 
 if __name__ == "__main__":

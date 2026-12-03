@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.09
+
+- Rename the tool to **Antibodies order format converter** (notebook title, Colab name and upload UI header); release version 2.09.
+- Convert any v4.2 workbook with more than two constructs into the **genes template** only (columns `NAME | SEQUENCE | VECTOR`), replacing the 2.02–2.08 Name/Sequence/Vector DNA-only fallback. v3.1 and EC_upload stay rejected; no other converted file is produced.
+  - Output rows are construct-major: every construct 1, then every construct 2, and so on.
+  - SEQUENCE is the insert as supplied, unless both Kozak and Leader settings are "Twist Sequence" (not in the insert), in which case Kozak + Leader DNA are concatenated ahead of the insert. Mixed Kozak/Leader settings are a hard error, never a guess; protein is never reverse translated.
+  - VECTOR strips a leading "Empty Vector - " label (e.g. `Empty Vector - pTwist CMV BG WPRE Neo-NotI_XbaI` -> `pTwist CMV BG WPRE Neo-NotI_XbaI`); values matching the Twist catalog-vector list (sourced from the bundled v4.2 template) are emitted canonically; anything else is passed through as entered.
+- Add the **codon-optimization input template** (CSV: `id, seq_type, organism, flank_five, sequence, flank_three, patterns_to_avoid, preserved_sites, product_type, removal_patterns_only, gene_repair_only, skip_gene_scoring, skip_gene_repair, gene_score_cutoff, gene_repair_mode_from_hub`). Amino-acid inserts cannot form a DNA genes row, so in the genes route they are written here instead; `seq_type=igg`, `flank_five`=Kozak+Leader DNA, `organism`=Homo sapiens (HEK) or Cricetulus griseus (CHO) from the Antibody Settings Cell Line, with fixed `gene_pool` / `0.4` / `last-mode` defaults.
+- Emit that codon-optimization input as an **additional output for any input format** (same amino-acid logic), alongside the standard conversion, whenever amino-acid constructs are detected in the input's v4.2 representation.
+- Validation: 95 synthetic/launcher/reference tests pass; the private Maiken_Carlos v4.2 -> Lundbeck genes output is reproduced row-for-row (291 constructs). Raw customer files remain outside GitHub; only hashes and sanitized counts are committed.
+
 ## 2.08
 
 - Canonicalize populated output wells to A1–H12 across EC, v3.1 and v4.2 routes; numeric 1–96 counts down A–H before advancing columns. Preserve plate identity and reject invalid coordinates.

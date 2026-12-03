@@ -1,0 +1,38 @@
+{
+  "version": "2.09",
+  "notebook_sha256": "c8823563c451eada02a79147fa967ab4af2d13e572f2ac8feaa7610302bb9682",
+  "checks": {
+    "genes_route_tests": 14,
+    "well_and_addon_tests": 14,
+    "first_record_tests": 8,
+    "signal_tests": 18,
+    "incomplete_design_tests": 6,
+    "launcher_tests": 10,
+    "intake_tests": 17,
+    "summit_reference_tests": 8
+  },
+  "passed": 95,
+  "failed": 0,
+  "available_private_cases": [
+    {
+      "case": "genes_pair",
+      "input": "maiken_carlos_v42.xlsx",
+      "antibody_rows": 97,
+      "constructs_per_row": 3,
+      "genes_rows": 291,
+      "rows_identical_to_expected": true,
+      "expected_status": "genes"
+    },
+    {
+      "case": "codon_template",
+      "reference": "codon_opt_template_example.csv",
+      "columns_match_catalog": true
+    }
+  ],
+  "limitations": [
+    "Raw customer workbooks and the Maiken/Lundbeck/codon reference files stay outside GitHub; only hashes and sanitized counts are committed (see genes_reference.json and Twist_Unified_Intake_Converter_v2.09_genes_reference_results.json).",
+    "Older unavailable private fixtures were not rerun and are not counted as passing.",
+    "Catalog-vector recognition uses the vector list embedded in the bundled v4.2 template; unlisted vectors are passed through as entered.",
+    "The additional codon-optimization input is emitted from the v4.2 representation of an input (the source for v4.2 / row-1 Sequence intake, or the generated v4.2 for EC and Sequence Download inputs). An existing-v3.1 input, which produces only a normalized v3.1, is not rescanned."
+  ]
+}

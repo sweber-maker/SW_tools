@@ -1,0 +1,17 @@
+{
+  "release": "2.09",
+  "cases": {
+    "genes_pair": {
+      "status": "passed",
+      "genes_rows": 291,
+      "expected_rows": 291,
+      "headers_match": true,
+      "rows_identical": true
+    },
+    "codon_template": {
+      "status": "passed",
+      "reference_columns_match_catalog": true
+    }
+  },
+  "all_passed": true
+}

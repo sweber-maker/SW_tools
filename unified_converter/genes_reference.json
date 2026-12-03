@@ -1,0 +1,25 @@
+{
+  "release": "2.09",
+  "description": "Private reference for the v4.2 (>2 constructs) -> genes template route and the amino-acid codon-optimization fallback. Raw customer workbooks and the DNA/AA sequences they contain stay outside GitHub; only filenames, SHA-256 hashes and sanitized counts are committed.",
+  "cases": {
+    "genes_pair": {
+      "input_filename": "maiken_carlos_v42.xlsx",
+      "input_sha256": "62a545124656ab3d1d2374ff30fa295787e1e2a35f185ca360020ff487421f9e",
+      "expected_filename": "lundbeck_genes_expected.xlsx",
+      "expected_sha256": "b881258941edc7e8540da77b48b6d59d19a0fcba3354138bbeb0e81e11dbe4dc",
+      "antibody_rows": 97,
+      "constructs_per_row": 3,
+      "genes_rows": 291,
+      "construct_major_order": true,
+      "expected_status": "genes",
+      "note": "Kozak/Leader = 'Contained In Insert Sequence' (no concatenation). C1/C3 vector 'Empty Vector - pTwist CMV BG WPRE Neo-NotI_XbaI' -> 'pTwist CMV BG WPRE Neo-NotI_XbaI'; C2 vector 'pTwist CMV hIgK-Kappa_TAG' retained."
+    },
+    "codon_template": {
+      "reference_filename": "codon_opt_template_example.csv",
+      "reference_sha256": "334be04932b64815e7897a58cca94ea2e60b35f9d3fc24b6e473dc5cf4dd19e1",
+      "columns": ["id", "seq_type", "organism", "flank_five", "sequence", "flank_three", "patterns_to_avoid", "preserved_sites", "product_type", "removal_patterns_only", "gene_repair_only", "skip_gene_scoring", "skip_gene_repair", "gene_score_cutoff", "gene_repair_mode_from_hub"],
+      "defaults": {"seq_type": "igg", "product_type": "gene_pool", "removal_patterns_only": "FALSE", "gene_repair_only": "FALSE", "skip_gene_scoring": "FALSE", "skip_gene_repair": "FALSE", "gene_score_cutoff": "0.4", "gene_repair_mode_from_hub": "last-mode"},
+      "note": "Structural reference for the amino-acid fallback output. This CSV is a different dataset (Cricetulus griseus / CHO), used to confirm column order and fixed-field defaults, not row identity."
+    }
+  }
+}

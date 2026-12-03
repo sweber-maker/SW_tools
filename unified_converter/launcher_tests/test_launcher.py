@@ -54,7 +54,18 @@ class LauncherTests(unittest.TestCase):
         with zipfile.ZipFile(io.BytesIO(PACKAGE)) as z:
             current=json.loads(z.read('sources.json'))
             expected=dict(literals['RELEASE_SOURCES'])
-            if 'signals' in current:
+            if VERSION=='2.09':
+                # 2.09 adds the genes-template route for >2-construct v4.2 workbooks.
+                expected['signals']=(ROOT/'signals_v2_05.py').read_text()
+                expected['ec_engine']=(ROOT/'ec_engine_v2_08.py').read_text()
+                expected['v3_engine']=(ROOT/'v3_engine_v2_08.py').read_text()
+                expected['intake']=(ROOT/'intake_v2_06.py').read_text()
+                expected['routing']=(ROOT/'routing_v2_09.py').read_text()
+                expected['genes']=(ROOT/'genes_v2_09.py').read_text()
+                expected['wells']=(ROOT/'wells_v2_08.py').read_text()
+                expected['addons']=(ROOT/'addons_v2_08.py').read_text()
+                self.assertEqual(z.read('runtime.py').decode(),(ROOT/'runtime_v2_09.py').read_text())
+            elif 'signals' in current:
                 expected['signals']=(ROOT/'signals_v2_05.py').read_text()
                 expected['ec_engine']=(ROOT/('ec_engine_v2_'+VERSION.split('.')[1]+'.py' if VERSION in ('2.07','2.08') else 'ec_engine_v2_05.py')).read_text()
                 expected['v3_engine']=(ROOT/'v3_engine_v2_08.py').read_text() if VERSION=='2.08' else (ROOT/'v3_engine_v2_05.py').read_text().replace("VERSION = '2.05'","VERSION = '"+VERSION+"'",1)

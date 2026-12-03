@@ -1,8 +1,12 @@
-# Unified intake converter — version 2.08
+# Antibodies order format converter — version 2.09
 
 [Open START_HERE in Google Colab](https://colab.research.google.com/github/sweber-maker/SW_tools/blob/main/START_HERE.ipynb)
 
-Click ▶ once, then drag one or multiple XLSX/CSV files into the upload area or click **Choose files**. Each upload gets its own ZIP named `original upload_converted_v2.08.zip`; every generated file inside retains that source name and release version. The new 3.5 KB launcher loads a checksum-verified runtime package after ▶, avoiding the huge embedded code line in older notebooks. See [the 2.04 launcher notes](LAUNCHER_V2_04.md). The release retains the 2.05 signal-field corrections described below.
+Click ▶ once, then drag one or multiple XLSX/CSV files into the upload area or click **Choose files**. Each upload gets its own ZIP named `original upload_converted_v2.09.zip`; every generated file inside retains that source name and release version. The 3.5 KB launcher loads a checksum-verified runtime package after ▶, avoiding the huge embedded code line in older notebooks. See [the 2.04 launcher notes](LAUNCHER_V2_04.md). The release retains the 2.05 signal-field corrections described below.
+
+## Genes template and codon-optimization input in 2.09
+
+A v4.2 workbook with **more than two constructs** converts to the Twist **genes template** only — a single sheet `NAME | SEQUENCE | VECTOR`, construct-major (all construct 1, then all construct 2, …). v3.1 and EC_upload stay rejected. SEQUENCE is the insert as supplied unless both Kozak and Leader settings are `Twist Sequence`, in which case Kozak + Leader DNA are concatenated ahead of it. VECTOR strips a leading `Empty Vector - ` label and otherwise keeps catalog vectors as-is. Amino-acid inserts are written to the **codon-optimization input** CSV instead of the genes template (protein is never reverse translated), and that codon-optimization input is also added as an extra file alongside the normal conversion for any input format whenever amino-acid constructs are present. See [release details](RELEASE_V2_09.md).
 
 ## Wells, add-ons and validation in 2.08
 
@@ -54,7 +58,9 @@ The scanner checks **every v4.2 row**, including rows lacking an antibody name o
 
 The bundled template's known blank AD formula is ignored when its source vector is blank. Cached formula DNA counts as occupied; an unknown unresolved formula is not assumed empty.
 
-## Separate DNA-only fallback
+## Separate DNA-only fallback (superseded in 2.09)
+
+> Since 2.09 a >2-construct workbook converts to the genes template (`NAME | SEQUENCE | VECTOR`) described above, not the Name/Sequence/Vector DNA-only table below. The rejection policy, amino-acid handling and "never export a partially failed set" rule are unchanged; the section below documents the 2.02–2.08 fallback for history.
 
 For a rejected v4.2 workbook, the ZIP contains a separate `*_DNA_constructs.xlsx` when DNA validation succeeds. It has exactly three columns:
 

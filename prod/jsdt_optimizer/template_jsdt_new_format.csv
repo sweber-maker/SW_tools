@@ -1,0 +1,3 @@
+id,flank_five,sequence,flank_three,patterns_to_avoid,organism
+construct_1,,MASKGEELFTGVVPILVELDGDVNGHKFSVSGEGEGDAT,,"EcoRI, BamHI",ecoli
+construct_2,GAATTC,ATGGCTAGCAAAGGTGAAGAA,GGATCC,NdeI,9606

@@ -1,0 +1,4 @@
+Name,Fixed 5' DNA flank,Sequence (AA or DNA),Fixed 3' DNA flank,RE Sites to Avoid,Organism of Expression,Comments,Preliminary Issues?
+construct_1,,MASKGEELFTGVVPILVELDGDVNGHKFSVSGEGEGDAT,,"EcoRI, BamHI",ecoli,example protein input,
+construct_2,GAATTC,ATGGCTAGCAAAGGTGAAGAA,GGATCC,NdeI; XhoI,9606,example DNA input,
+construct_3,,MGSSHHHHHHSSGLVPRGSHM,,,cho,,

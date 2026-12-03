@@ -1,0 +1,5 @@
+Name,Full Optimized Sequence,Score,Gene Numeric Score,Scoring Issues
+gene_0001,ATGGCTAGCAAAGGTGAAGAACTGTTC,Standard,0.95,
+gene_0002,ATGGTGAGCAAGGGCGAGGAGCTGTTC,Complex,0.03,minor_repeat
+gene_0003,ATGAGCAAGGGCGAGGAGCTGTTCACC,Complex,0.8,UNI29;high_gc
+gene_0004,ATGGATTACAAGGATGACGACGATAAG,Not Accepted,0.0,undesignable_region

@@ -1,0 +1,77 @@
+# JSDT Optimizer — v2.18
+
+Fast codon optimization / reverse-translation tool. `worker.py` is the engine; the
+Colab notebook (`JSDT_Optimizer_Colab_v2.18.ipynb`) is a thin loader that embeds the
+engine as a gzip+base64 blob plus the Colab run cell.
+
+> The engine source lives only here (and historically as a Drive Colab notebook). Keep
+> raw customer workbooks, sequences and converted outputs **out of GitHub** (see the
+> repo `AGENTS.md`). The tests use synthetic fixtures only.
+
+## What v2.18 adds
+
+Three input formats in addition to the existing flat templates, plus an offline CHO
+codon table. See [`CHANGELOG.md`](CHANGELOG.md) and the dropdown audit in
+[`MAPPING_REPORT.md`](MAPPING_REPORT.md).
+
+### Accepted inputs (auto-detected)
+
+| Input | Detect | Host / RE | Flanks | Sequence source | DNA/AA |
+|-------|--------|-----------|--------|-----------------|--------|
+| Flat template (XLSX/CSV) | row-1 headers | per row | per row | the sheet | DNA or AA (per row) |
+| Gene-pool CSV | `id,organism,flank_five,sequence,flank_three,patterns_to_avoid` headers | per row | per row | the CSV | DNA or AA |
+| **MGF order form** | "MULTIPLEXED GENE FRAGMENTS" title + `Sequence Input` tab | once, on order tab | **one global pair** (upstream/downstream constant flank cells), applied to every row | `Sequence Input` tab | DNA **or** AA |
+| **Gene Pools order form** | "GENE POOL" title + `AA Sequence Input` tab | once, on order tab | **per row** from the AA tab (cols B/D); order-tab flank cells ignored | `AA Sequence Input` tab (ORF in col C) | **AA only — DNA is rejected** |
+
+For the two order forms the adapter normalizes everything into the engine's canonical
+columns (`Name, Fixed 5' DNA flank, Sequence (AA or DNA), Fixed 3' DNA flank,
+RE Sites to Avoid, Organism of Expression`), then the existing per-row pipeline runs
+unchanged.
+
+**Gene-pool CSV note:** only columns A and C–G are read
+(`id, organism, flank_five, sequence, flank_three, patterns_to_avoid`). Column B
+(`seq_type`) and every column from H onward (`preserved_sites`, `product_type`,
+`gene_repair_mode_from_hub`, the `*_only` / `skip_*` flags, `gene_score_cutoff`, …)
+are ignored.
+
+### Host dropdown → Kazusa codon table
+
+`E. coli, Human, CHO, Mouse, S. cerevisiae` all resolve **offline**. CHO
+(*Cricetulus griseus*, TaxID 10029) is embedded in `worker.py` as `CHO_10029_USAGE`
+(fractions recomputed from Kazusa per-codon counts for species 10029), because
+`python-codon-tables` ships no CHO table. `N/A` and `Other` are rejected with a clear
+message — they cannot be codon optimized; pick a specific host or enter a numeric
+Kazusa TaxID.
+
+### Restriction sites
+
+Up to 5 sites are captured from an order form. Each is resolved **by enzyme name**
+against the authoritative reference (the engine's site table is correct where the
+customer spreadsheet's recognition-sequence column is not — see `MAPPING_REPORT.md`),
+with NEB variant handling (`-HF`, `-v2`, `Nt.`/`Nb.` nicking all map to the base
+enzyme). If a name can't be resolved, the adjacent recognition-sequence cell is used
+as a literal IUPAC site. A populated entry that is neither a known enzyme nor a valid
+IUPAC site **blocks the run** — sites are never silently dropped. Duplicates are
+collapsed.
+
+## Build the notebook
+
+`worker.py` is the single source of truth. After editing it:
+
+```sh
+python jsdt_optimizer/build_notebook.py
+```
+
+This re-embeds the engine, bumps nothing (version comes from `JSDT_VERSION` in
+`worker.py`), verifies the blob round-trips, and writes
+`JSDT_Optimizer_Colab_v<version>.ipynb`.
+
+## Test
+
+```sh
+python -m pip install -r jsdt_optimizer/requirements.txt pytest
+python -m pytest jsdt_optimizer/tests/ -q
+```
+
+All tests are offline (every host they use is bundled or embedded) and use only
+synthetic workbooks.

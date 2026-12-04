@@ -5,7 +5,7 @@ input_worksheet = ""  # optional exact XLSX worksheet name; blank = auto-select
 
 
 import re, io, os, math, random, itertools, time, zipfile
-JSDT_VERSION = "2.19"  # keep in sync with build_notebook.py / CHANGELOG
+JSDT_VERSION = "2.20"  # keep in sync with build_notebook.py / CHANGELOG
 
 from collections import defaultdict, Counter
 import pandas as pd
@@ -446,6 +446,142 @@ def codon_hamming(a, b):
     return sum(x != y for x, y in zip(a, b))
 
 
+# ---------------------------------------------------------------------------
+# Parent-ORF matching (v2.20).
+#
+# Given a parent DNA ORF, seed the variant's codons from the parent so the two
+# DNA sequences match as closely as possible while tolerating length
+# differences (e.g. CDR3 indels in antibody libraries with fixed frameworks).
+# Residues are aligned at the amino-acid level, so conserved frameworks BOTH
+# upstream and downstream of a length-variable region re-register onto the
+# parent instead of drifting out of position after the first indel. Conserved
+# residues reuse the parent codon verbatim; substituted residues use the
+# host-legal synonymous codon closest (nucleotide Hamming) to the parent's;
+# inserted residues are optimized normally. Restriction-site / motif / GC rules
+# stay hard constraints applied afterward by repair_orf(), which only ever
+# changes codons inside a violation and, in parent mode, prefers the legal
+# replacement nearest the parent codon.
+# ---------------------------------------------------------------------------
+_PARENT_ALIGNER = None
+
+
+def _parent_aligner():
+    global _PARENT_ALIGNER
+    if _PARENT_ALIGNER is None:
+        from Bio.Align import PairwiseAligner
+        a = PairwiseAligner()
+        a.mode = "global"
+        a.match_score = 2.0
+        a.mismatch_score = -1.0
+        a.open_gap_score = -10.0
+        a.extend_gap_score = -0.5
+        # Terminal gaps are free, so a variant that is longer/shorter at either
+        # end than the parent is not forced into a spurious internal shift.
+        a.end_gap_score = 0.0
+        _PARENT_ALIGNER = a
+    return _PARENT_ALIGNER
+
+
+def align_variant_to_parent(variant_aa, parent_aa):
+    """Map each variant residue index -> aligned parent residue index.
+
+    Amino-acid global alignment with affine gaps. Returns a plain int->int dict;
+    variant positions absent from the dict are insertions (no parent partner),
+    and parent indices absent from the values are deletions.
+    """
+    if not variant_aa or not parent_aa:
+        return {}
+    aln = _parent_aligner().align(variant_aa, parent_aa)[0]
+    pairs = {}
+    for (t0, t1), (q0, q1) in zip(*aln.aligned):
+        for k in range(int(t1) - int(t0)):
+            pairs[int(t0) + k] = int(q0) + k
+    return pairs
+
+
+def best_synonymous_to_parent(aa, parent_codon, usage, rare_cutoff=0.09,
+                              method="match_codon_usage", allow_rare=False):
+    """Host-legal synonymous codon for `aa` closest to `parent_codon` (nt Hamming).
+
+    Ties break toward the higher-usage codon. Respects rare-codon filtering (a
+    host rule) exactly like normal optimization. Returns None if no codon exists.
+    """
+    choices = codons_for_aa(aa, usage, rare_cutoff, method, allow_rare=allow_rare)
+    if not choices:
+        return None
+    freqs = usage.get(aa, {})
+    return min(choices, key=lambda c: (codon_hamming(c, parent_codon),
+                                       -float(freqs.get(c, 0.0))))
+
+
+def validate_parent_orf(parent_raw):
+    """Clean + validate a Parent DNA ORF.
+
+    Returns uppercase ACGT DNA, or None if blank. Raises ValueError with a
+    specific message on invalid input (not DNA, out of frame, internal stop).
+    """
+    s = clean_seq(parent_raw)
+    if not s:
+        return None
+    if not is_dna_sequence(s):
+        raise ValueError("Parent DNA ORF must be a DNA sequence (A/C/G/T).")
+    dna = clean_dna(s)
+    if len(dna) % 3 != 0:
+        raise ValueError(
+            f"Parent DNA ORF length ({len(dna)} nt) is not a multiple of 3.")
+    aa = translate_dna(dna)
+    core = aa[:-1] if aa.endswith("*") else aa
+    if "*" in core:
+        raise ValueError("Parent DNA ORF contains an internal stop codon.")
+    return dna
+
+
+def build_parent_matched_orf(variant_aa, parent_dna, usage, rare_cutoff=0.09,
+                             method="match_codon_usage", diversify=False,
+                             maximize_hamming=False, variant_index=0, n_variants=1,
+                             scramble=False):
+    """Seed a variant ORF from an aligned parent DNA ORF (see module note).
+
+    Returns (orf, parent_track, pairs, parent_codons, parent_aa, stats) where
+    parent_track[i] is the parent codon aligned to variant residue i (or None),
+    pairs maps variant->parent residue indices, and stats counts reused /
+    substituted / inserted / deleted residues.
+    """
+    parent_dna = clean_dna(parent_dna)
+    parent_dna = parent_dna[:len(parent_dna) - (len(parent_dna) % 3)]
+    parent_codons = [parent_dna[i:i+3] for i in range(0, len(parent_dna), 3)]
+    parent_aa = translate_dna(parent_dna)
+    pairs = align_variant_to_parent(variant_aa, parent_aa)
+    codons = []
+    track = []
+    reused = substituted = inserted = 0
+    for vi, aa in enumerate(variant_aa):
+        pj = pairs.get(vi)
+        if pj is not None and pj < len(parent_codons):
+            pcodon = parent_codons[pj]
+            track.append(pcodon)
+            if pj < len(parent_aa) and parent_aa[pj] == aa:
+                codons.append(pcodon)              # conserved: reuse verbatim
+                reused += 1
+            else:
+                alt = best_synonymous_to_parent(aa, pcodon, usage, rare_cutoff, method)
+                if alt is None:
+                    alt = choose_initial_codon(aa, usage, rare_cutoff, method,
+                                               diversify=diversify)
+                codons.append(alt)                 # substituted: nearest synonym
+                substituted += 1
+        else:
+            track.append(None)
+            codons.append(choose_initial_codon(    # insertion: optimize normally
+                aa, usage, rare_cutoff, method, diversify=diversify,
+                maximize_hamming=maximize_hamming, variant_index=variant_index,
+                n_variants=n_variants, scramble=scramble))
+            inserted += 1
+    stats = {"reused": reused, "substituted": substituted, "inserted": inserted,
+             "deleted": len(parent_aa) - len(set(pairs.values()))}
+    return "".join(codons), track, pairs, parent_codons, parent_aa, stats
+
+
 def max_diversity_codon_schedule(aa, usage, n_variants):
     """Return a length-n codon schedule for one amino acid that spreads variants apart.
 
@@ -608,11 +744,23 @@ def _same_hit(a, b):
     )
 
 
-def repair_orf(prefix, orf, suffix, aa_seq, usage, compiled_patterns, rare_cutoff=0.09, method="match_codon_usage", max_rounds=250, gc_min=25, gc_max=64, local_gc_min=25, local_gc_max=75, gc_window=50, repeat_len=12, allow_rare_repair=False, scramble=False):
+def repair_orf(prefix, orf, suffix, aa_seq, usage, compiled_patterns, rare_cutoff=0.09, method="match_codon_usage", max_rounds=250, gc_min=25, gc_max=64, local_gc_min=25, local_gc_max=75, gc_window=50, repeat_len=12, allow_rare_repair=False, scramble=False, parent_codons=None):
     prefix = clean_dna(prefix); suffix = clean_dna(suffix); orf = clean_dna(orf)
     codon_list = [orf[i:i+3] for i in range(0, len(orf), 3)]
     if len(codon_list) != len(aa_seq):
         aa_seq = translate_dna(orf)
+
+    # Parent-match mode: when a codon inside a violation must change, prefer the
+    # legal replacement nearest the aligned parent codon. Appended as the lowest-
+    # priority tiebreak, so it only decides between options the repair objective
+    # already rates equal -- RE/motif/GC removal always wins first. For normal
+    # runs (parent_codons is None) this adds a constant 0 to every key, leaving
+    # the existing ordering byte-identical.
+    def _phd(ci, alt):
+        if parent_codons is None:
+            return 0
+        pc = parent_codons[ci] if 0 <= ci < len(parent_codons) else None
+        return codon_hamming(alt, pc) if pc else 0
 
     changed = 0
     unresolved = []
@@ -669,7 +817,7 @@ def repair_orf(prefix, orf, suffix, aa_seq, usage, compiled_patterns, rare_cutof
                     # First remove the selected high-priority hit, then minimize the
                     # global repair objective. Codon frequency is already reflected in
                     # option ordering, so ties keep the first (preferred) codon found.
-                    key = (1 if target_still_present else 0,) + obj
+                    key = (1 if target_still_present else 0,) + obj + (_phd(ci, alt),)
                     if best is None or key < best[0]:
                         best = (key, ci, alt, trial_actionable, trial_score, target_still_present)
                 # If a non-rare option already removes an RE target, do not fall through
@@ -703,7 +851,7 @@ def repair_orf(prefix, orf, suffix, aa_seq, usage, compiled_patterns, rare_cutof
                             )
                             target_still_present = any(_same_hit(hit, h) for h in trial_actionable)
                             obj = _repair_objective(trial_actionable, trial_score)
-                            key = (1 if target_still_present else 0,) + obj
+                            key = (1 if target_still_present else 0,) + obj + (_phd(ci, alt1) + _phd(cj, alt2),)
                             if best is None or key < best[0]:
                                 # Encode the second codon update as a small tuple payload.
                                 best = (key, (ci, cj), (alt1, alt2), trial_actionable, trial_score, target_still_present)
@@ -743,7 +891,7 @@ def repair_orf(prefix, orf, suffix, aa_seq, usage, compiled_patterns, rare_cutof
 def optimize_one_sequence(input_seq, prefix="", suffix="", taxid_or_table=None, usage=None, enzymes=None, extra_patterns=None,
                           rare_cutoff=0.09, cai=False, eukaryotic=False, bacterial=True,
                           his_tag=False, gc_min=25, gc_max=64, local_gc_min=25, local_gc_max=75, gc_window=50,
-                          repeat_len=12, max_rounds=250, res_only=False, diversify=False, maximize_hamming=False, variant_index=0, n_variants=1, scramble=False):
+                          repeat_len=12, max_rounds=250, res_only=False, diversify=False, maximize_hamming=False, variant_index=0, n_variants=1, scramble=False, parent_orf=None):
     if usage is None:
         if taxid_or_table is None:
             raise ValueError("Missing validated Kazusa codon usage table")
@@ -754,20 +902,49 @@ def optimize_one_sequence(input_seq, prefix="", suffix="", taxid_or_table=None, 
         dna = clean_dna(source)
         dna = dna[:len(dna)-(len(dna)%3)]
         aa_seq = translate_dna(dna)
-        if res_only:
-            # Keep original codons except repairs.
-            orf = dna
-        else:
-            orf = build_initial_orf(aa_seq, usage, rare_cutoff, method, diversify=diversify, maximize_hamming=maximize_hamming, variant_index=variant_index, n_variants=n_variants, scramble=scramble)
     else:
         # Preserve an explicit trailing/internal '*' stop in amino-acid input too.
+        dna = None
         aa_seq = source
+
+    # Parent-ORF matching takes precedence over the normal seed (and over
+    # res_only): the variant's codons are seeded from the aligned parent so the
+    # DNA matches it as closely as the host and RE/complexity rules allow.
+    parent_dna = validate_parent_orf(parent_orf) if parent_orf else None
+    parent_track = parent_pairs = parent_codons_list = parent_aa = seed_stats = None
+    if parent_dna is not None:
+        orf, parent_track, parent_pairs, parent_codons_list, parent_aa, seed_stats = build_parent_matched_orf(
+            aa_seq, parent_dna, usage, rare_cutoff, method, diversify=diversify,
+            maximize_hamming=maximize_hamming, variant_index=variant_index,
+            n_variants=n_variants, scramble=scramble)
+    elif dna is not None and res_only:
+        # Keep original codons except repairs.
+        orf = dna
+    else:
         orf = build_initial_orf(aa_seq, usage, rare_cutoff, method, diversify=diversify, maximize_hamming=maximize_hamming, variant_index=variant_index, n_variants=n_variants, scramble=scramble)
     compiled = compile_avoid_patterns(enzymes, extra_patterns, eukaryotic=eukaryotic, bacterial=bacterial, his_tag=his_tag)
-    repaired, changes, unresolved = repair_orf(prefix, orf, suffix, aa_seq, usage, compiled, rare_cutoff=rare_cutoff, method=method, max_rounds=max_rounds, gc_min=gc_min, gc_max=gc_max, local_gc_min=local_gc_min, local_gc_max=local_gc_max, gc_window=gc_window, repeat_len=repeat_len, allow_rare_repair=((maximize_hamming and n_variants > 1) or scramble), scramble=scramble)
+    repaired, changes, unresolved = repair_orf(prefix, orf, suffix, aa_seq, usage, compiled, rare_cutoff=rare_cutoff, method=method, max_rounds=max_rounds, gc_min=gc_min, gc_max=gc_max, local_gc_min=local_gc_min, local_gc_max=local_gc_max, gc_window=gc_window, repeat_len=repeat_len, allow_rare_repair=((maximize_hamming and n_variants > 1) or scramble), scramble=scramble, parent_codons=parent_track)
     full = clean_dna(prefix) + repaired + clean_dna(suffix)
     final_aa = translate_dna(repaired)
     translation_ok = (final_aa == aa_seq)
+
+    parent_match = None
+    if parent_dna is not None:
+        # Post-repair nucleotide identity to the parent over the aligned region.
+        rep_codons = [repaired[i:i+3] for i in range(0, len(repaired), 3)]
+        aligned_nt = 3 * len(parent_pairs)
+        nt_match = 0
+        for vi, pj in parent_pairs.items():
+            if vi < len(rep_codons) and pj < len(parent_codons_list):
+                nt_match += 3 - codon_hamming(rep_codons[vi], parent_codons_list[pj])
+        parent_match = {
+            "identity": round(100.0 * nt_match / aligned_nt, 1) if aligned_nt else 0.0,
+            "reused": seed_stats["reused"],
+            "substituted": seed_stats["substituted"],
+            "inserted": seed_stats["inserted"],
+            "deleted": seed_stats["deleted"],
+        }
+
     return {
         "final_orf": repaired,
         "full_sequence": full,
@@ -780,6 +957,7 @@ def optimize_one_sequence(input_seq, prefix="", suffix="", taxid_or_table=None, 
         # Not written to any output column; skip the per-sequence computation.
         "rare_codons_used_percent": None,
         "method": method,
+        "parent_match": parent_match,
     }
 
 
@@ -842,6 +1020,9 @@ TEMPLATE_SEQUENCE_HEADERS = [
     "Organism of Expression",
     "Comments",
     "Preliminary Issues?",
+    # Optional: when populated, the row is codon-matched to this parent DNA ORF
+    # (amino-acid aligned, so length differences such as CDR3 indels are handled).
+    "Parent DNA ORF",
 ]
 
 def _header_key(value):
@@ -1223,6 +1404,9 @@ TEMPLATE_SEQUENCE_HEADERS = [
     "Organism of Expression",
     "Comments",
     "Preliminary Issues?",
+    # Optional: when populated, the row is codon-matched to this parent DNA ORF
+    # (amino-acid aligned, so length differences such as CDR3 indels are handled).
+    "Parent DNA ORF",
 ]
 
 def _header_key(value):
@@ -1233,6 +1417,9 @@ def _header_key(value):
 HEADER_ALIASES = {
     "Sequence (AA, DNA, or RNA)": "Sequence (AA or DNA)",
     "Sites to Avoid   (required)": "RE Sites to Avoid",
+    "Parent DNA ORF": "Parent DNA ORF",
+    "parent_dna_orf": "Parent DNA ORF",
+    "parent_orf": "Parent DNA ORF",
 }
 REQUIRED_SEQUENCE_HEADERS = ["Name", "Sequence (AA or DNA)", "Organism of Expression"]
 
@@ -1322,6 +1509,7 @@ ALIASES = {
     _norm_header("RE Sites to Avoid"): "RE Sites to Avoid",
     _norm_header("Sites to Avoid   (required)"): "RE Sites to Avoid",
     _norm_header("Organism of Expression"): "Organism of Expression",
+    _norm_header("Parent DNA ORF"): "Parent DNA ORF",
 }
 
 # Alternative input template (no custom codon table). Only these columns are read;
@@ -1334,6 +1522,8 @@ NEW_FORMAT_ALIASES = {
     _norm_header("sequence"): "Sequence (AA or DNA)",
     _norm_header("flank_three"): "Fixed 3' DNA flank",
     _norm_header("patterns_to_avoid"): "RE Sites to Avoid",
+    _norm_header("parent_dna_orf"): "Parent DNA ORF",
+    _norm_header("parent_orf"): "Parent DNA ORF",
 }
 ALIASES.update(NEW_FORMAT_ALIASES)
 REQ = {"Name", "Sequence (AA or DNA)", "Organism of Expression"}
@@ -1974,6 +2164,7 @@ def _process_row(task):
     visible_keys = _CTX["visible_keys"]
     force_complexity = _CTX["force_complexity"]
     motifs = _CTX["motifs"]
+    emit_parent = _CTX.get("emit_parent_stats", False)
     row = {mapping[k]: (v or "") for k, v in raw.items() if k in mapping}
     name = str(row.get("Name") or f"Sequence_{i}")
     input_seq = str(row.get("Sequence (AA or DNA)", ""))
@@ -1981,9 +2172,21 @@ def _process_row(task):
     suffix = str(row.get("Fixed 3' DNA flank", ""))
     org = str(row.get("Organism of Expression", "")).strip()
     re_text = str(row.get("RE Sites to Avoid", "")).strip()
+    parent_orf = str(row.get("Parent DNA ORF", "")).strip()
     n_opts = max(1, int(num_optimizations))
     out_inputs = [raw.get(h, "") for h in visible_keys]
     records = []
+
+    # Trailing parent-match stat columns. Present only when the input file has a
+    # "Parent DNA ORF" column; blank for rows that failed or did not use it, so
+    # every record keeps the same width as result_headers.
+    def _ptail(pm=None):
+        if not emit_parent:
+            return []
+        if not pm:
+            return ["", "", "", "", ""]
+        return [pm["identity"], pm["reused"], pm["substituted"],
+                pm["inserted"], pm["deleted"]]
     try:
         if re_text not in _re_cache:
             tmpdf = pd.DataFrame([{"Name": name, "RE Sites to Avoid": re_text}])
@@ -2007,6 +2210,7 @@ def _process_row(task):
                     maximize_hamming=(bool(max_hamming_distance_mode) and n_opts > 1),
                     variant_index=(opt_i - 1), n_variants=n_opts,
                     scramble=bool(scramble_mode),
+                    parent_orf=(parent_orf or None),
                 )
                 result = optimize_with_force(input_seq, prefix, suffix, usage, enzymes,
                                              motifs, params, force_complexity, cfg)
@@ -2024,7 +2228,7 @@ def _process_row(task):
                     msg = "Unresolved specified RE site" + ("s" if len(conflicts) != 1 else "")
                     if names:
                         msg += ": " + ", ".join(names[:5])
-                    records.append({"values": out_inputs + [display_host, "", "", "FAILURE", msg],
+                    records.append({"values": out_inputs + [display_host, "", "", "FAILURE", msg] + _ptail(),
                                     "failed": True, "re_conflict": True})
                 else:
                     if "complexity_issues" in result:
@@ -2033,7 +2237,7 @@ def _process_row(task):
                         issues = complexity_diagnostics(result["full_sequence"], cfg)[1]
                     status = "PASS - COMPLEXITY EXCEPTION" if force_complexity and issues else "SUCCESS"
                     reason = "; ".join(issues) if status != "SUCCESS" else ""
-                    vals = out_inputs + [display_host, result["full_sequence"], result["final_orf"], status, reason]
+                    vals = out_inputs + [display_host, result["full_sequence"], result["final_orf"], status, reason] + _ptail(result.get("parent_match"))
                     records.append({
                         "values": vals, "failed": False,
                         "list_seq": result["full_sequence"], "oligo": len(result["full_sequence"]),
@@ -2044,10 +2248,10 @@ def _process_row(task):
                         "repair_changes": int(result.get("codon_changes_made_during_repair", 0) or 0),
                     })
             except Exception as e:
-                records.append({"values": out_inputs + ["", "", "", "FAILURE", brief_error(e)], "failed": True})
+                records.append({"values": out_inputs + ["", "", "", "FAILURE", brief_error(e)] + _ptail(), "failed": True})
     except Exception as e:
         for opt_i in range(1, n_opts + 1):
-            records.append({"values": out_inputs + ["", "", "", "FAILURE", brief_error(e)], "failed": True})
+            records.append({"values": out_inputs + ["", "", "", "FAILURE", brief_error(e)] + _ptail(), "failed": True})
     return {"i": i, "records": records, "requested_variants": n_opts}
 
 
@@ -2140,6 +2344,15 @@ def run_job(input_csv, out_dir, status_path, settings_path, output_stem):
         "Kazusa Host Organism", "Optimized Sequence", "Optimized ORF",
         "Success/Failure", "Reason for Failure",
     ]
+    # Parent-ORF matching: only add the stat columns when the input actually has
+    # a "Parent DNA ORF" column, so ordinary runs keep their existing schema.
+    has_parent = "Parent DNA ORF" in set(mapping.values())
+    if has_parent:
+        result_headers += [
+            "Parent DNA Identity (%)", "Parent Codons Reused",
+            "Parent Codons Substituted", "Residues Inserted vs Parent",
+            "Residues Deleted vs Parent",
+        ]
 
     # Order-form echo output: collect one optimized DNA per input row (in order)
     # so we can re-emit the submitted MGF / Gene Pools form filled with DNA.
@@ -2157,6 +2370,7 @@ def run_job(input_csv, out_dir, status_path, settings_path, output_stem):
         "force_complexity": force_complexity,
         "motifs": validated_additional_motifs,
         "original_xlsx": str(original_xlsx) if original_xlsx else None,
+        "emit_parent_stats": has_parent,
     }
     _init_worker(cfg, ctx_dict)  # configures the main process too (serial path / small jobs)
 
@@ -2338,6 +2552,13 @@ def run_job(input_csv, out_dir, status_path, settings_path, output_stem):
         "Residual generic/user avoid motifs are summarized separately from specified RE conflicts."])
     ws_summary.append(["Results columns",
         "Original inputs + translated Kazusa host + optimized sequence + one success/failure column + failure reason."])
+    if has_parent:
+        ws_summary.append(["Parent-ORF matching",
+            "Rows with a 'Parent DNA ORF' are codon-matched to it (amino-acid aligned, so "
+            "length differences such as CDR3 indels are handled). Conserved residues reuse the "
+            "parent codon; substitutions use the nearest legal synonymous codon; RE/motif/GC "
+            "rules still override. Per-row identity and reuse/substitution/indel counts are in "
+            "the trailing columns."])
     wb.save(summary_path)
 
     # Additional output: the submitted order form, re-emitted with optimized DNA.

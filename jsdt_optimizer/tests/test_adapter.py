@@ -317,3 +317,92 @@ def test_genepools_filled_dna_tab_concatenates_flanks(tmp_path):
         core = full.upper()[len(f5):len(full) - len(f3)]
         assert str(Seq(core).translate(to_stop=False)).rstrip("*") == orf_aa.rstrip("*")
     assert written == 2
+
+
+# --------------------------------------------------------------------------- #
+# Parent-ORF matching (v2.20)
+# --------------------------------------------------------------------------- #
+def _human_usage():
+    return W.load_codon_usage(W.resolve_kazusa_input(W.normalize_host_input("human")[0], None)[1])
+
+
+_LOOSE = dict(gc_min=0, gc_max=100, local_gc_min=0, local_gc_max=100, repeat_len=0)
+
+
+def test_parent_match_reuses_codons_and_handles_cdr3_indel():
+    """Conserved frameworks on BOTH sides of a CDR3 indel reuse the parent codons."""
+    W.random.seed(0)
+    u = _human_usage()
+    parent_aa = "QVQLVESGGGLVQPGGSLRLSCAAS" + "ARDYW" + "GQGTLVTVSS"
+    parent_dna = W.build_initial_orf(parent_aa, u)
+    # One upstream framework substitution (Q->E at pos 0) + a 2-residue CDR3 insertion.
+    variant_aa = "EVQLVESGGGLVQPGGSLRLSCAAS" + "ARDGGYW" + "GQGTLVTVSS"
+    r = W.optimize_one_sequence(variant_aa, usage=u, parent_orf=parent_dna, **_LOOSE)
+    assert r["translation_ok"]
+    pm = r["parent_match"]
+    assert pm["inserted"] == 2 and pm["substituted"] == 1 and pm["deleted"] == 0
+    assert pm["identity"] >= 95.0
+    # Downstream framework (FR4) reuses parent codons verbatim despite the upstream indel.
+    pairs = W.align_variant_to_parent(variant_aa, parent_aa)
+    rep = r["final_orf"]
+    repc = [rep[i:i+3] for i in range(0, len(rep), 3)]
+    pc = [parent_dna[i:i+3] for i in range(0, len(parent_dna), 3)]
+    fr4 = range(len(variant_aa) - 10, len(variant_aa))
+    assert all(repc[vi] == pc[pairs[vi]] for vi in fr4
+               if vi in pairs and variant_aa[vi] == parent_aa[pairs[vi]])
+
+
+def test_parent_match_identical_aa_is_verbatim_without_constraints():
+    """No AA change and no hard rules -> output DNA is the parent, byte for byte."""
+    u = _human_usage()
+    parent_dna = "ATGGCAGCAGCAGAATTCGCAGCAGCAAAA"  # also contains an EcoRI site
+    parent_aa = W.translate_dna(parent_dna)
+    r = W.optimize_one_sequence(parent_aa, usage=u, enzymes=[], parent_orf=parent_dna, **_LOOSE)
+    assert r["final_orf"] == parent_dna
+    assert r["parent_match"]["identity"] == 100.0
+
+
+def test_parent_match_respects_re_rules_over_parent():
+    """A restriction site inside the parent is still removed when that site is requested."""
+    import pandas as pd
+    u = _human_usage()
+    parent_dna = "ATGGCAGCAGCAGAATTCGCAGCAGCAAAA"  # EcoRI (GAATTC) spans the E,F codons
+    parent_aa = W.translate_dna(parent_dna)
+    enzymes = W.validate_re_sites_column(
+        pd.DataFrame([{"Name": "x", "RE Sites to Avoid": "EcoRI"}])).get(0, [])
+    r = W.optimize_one_sequence(parent_aa, usage=u, enzymes=enzymes, parent_orf=parent_dna, **_LOOSE)
+    assert r["translation_ok"]
+    assert "GAATTC" not in r["final_orf"]
+    assert not W.specified_re_conflicts(r["unresolved_hits"], enzymes)
+
+
+@pytest.mark.parametrize("bad", ["ATGGC", "ATGTAAGCC", "QVQL"])
+def test_parent_match_rejects_invalid_parent(bad):
+    """Out-of-frame, internal-stop, or non-DNA parents fail with a clear error."""
+    u = _human_usage()
+    with pytest.raises(ValueError):
+        W.optimize_one_sequence("MAAA", usage=u, parent_orf=bad, **_LOOSE)
+
+
+def test_end_to_end_parent_match_columns(tmp_path):
+    """Flat CSV with an optional Parent DNA ORF column: stat columns appear and populate."""
+    W.random.seed(0)
+    u = _human_usage()
+    parent_aa = "QVQLVESGGGLVQPGGSLRLSCAASARDYWGQGTLVTVSS"
+    parent_dna = W.build_initial_orf(parent_aa, u)
+    variant_aa = "EVQLVESGGGLVQPGGSLRLSCAASARDGGYWGQGTLVTVSS"
+    csv_path = tmp_path / "parent.csv"
+    with open(csv_path, "w", newline="") as f:
+        wri = csv.writer(f)
+        wri.writerow(["Name", "Sequence (AA or DNA)", "Organism of Expression", "Parent DNA ORF"])
+        wri.writerow(["clone1", variant_aa, "Human", parent_dna])   # parent-matched
+        wri.writerow(["clone2", parent_aa, "Human", ""])            # normal, blank stats
+    summary, hdr, rows, _out = _run(csv_path, tmp_path, "pm")
+    assert "Parent DNA Identity (%)" in hdr
+    iId = hdr.index("Parent DNA Identity (%)")
+    iIns = hdr.index("Residues Inserted vs Parent")
+    iN = hdr.index("Name")
+    by = {str(r[iN]): r for r in rows}
+    assert float(by["clone1"][iId]) > 0 and int(by["clone1"][iIns]) == 2
+    assert by["clone2"][iId] in (None, "")   # no parent -> blank
+    assert summary["Successful"] == 2 and summary["Failed"] == 0

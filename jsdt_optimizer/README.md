@@ -1,12 +1,33 @@
-# JSDT Optimizer — v2.19
+# JSDT Optimizer — v2.20
 
 Fast codon optimization / reverse-translation tool. `worker.py` is the engine; the
-Colab notebook (`JSDT_Optimizer_Colab_v2.19.ipynb`) is a thin loader that embeds the
+Colab notebook (`JSDT_Optimizer_Colab_v2.20.ipynb`) is a thin loader that embeds the
 engine as a gzip+base64 blob plus the Colab run cell.
 
 > The engine source lives only here (and historically as a Drive Colab notebook). Keep
 > raw customer workbooks, sequences and converted outputs **out of GitHub** (see the
 > repo `AGENTS.md`). The tests use synthetic fixtures only.
+
+## What v2.20 adds — parent-ORF matching
+
+Optional: codon-optimize a variant so its DNA matches a **parent ORF** as closely as the
+host and RE/complexity rules allow, tolerating length differences (e.g. CDR3 indels with
+fixed frameworks). Add a per-row **`Parent DNA ORF`** column (flat templates only for now;
+aliases `parent_dna_orf` / `parent_orf`). Blank → normal optimization.
+
+- The variant is globally aligned to the parent **at the amino-acid level** (Biopython
+  `PairwiseAligner`, affine gaps — no new dependency), so conserved frameworks **both
+  upstream and downstream** of a length-variable region re-register onto the parent instead
+  of drifting out of position after the first indel.
+- Per residue: conserved → reuse the parent codon verbatim; substituted → host-legal
+  synonymous codon nearest (nt Hamming) the parent's (ties toward usage); inserted →
+  optimized normally.
+- **RE / motif / GC rules remain hard constraints.** The parent codons are only the seed;
+  `repair_orf` still removes sites/motifs/GC violations and, in parent mode, prefers the
+  legal replacement closest to the parent (minimal drift). Non-parent runs are byte-identical.
+- Results gain, only when the column is present: `Parent DNA Identity (%)`,
+  `Parent Codons Reused`, `Parent Codons Substituted`, `Residues Inserted vs Parent`,
+  `Residues Deleted vs Parent`. Template: `template_jsdt_parent_match.csv`.
 
 ## What v2.18 adds
 

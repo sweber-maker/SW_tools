@@ -1,5 +1,41 @@
 # JSDT Optimizer — Changelog
 
+## 2.20
+
+Added optional **parent-ORF matching**: codon-optimize a variant so its DNA matches a
+given parent ORF as closely as the host and RE/complexity rules allow, tolerating length
+differences (e.g. CDR3 indels in antibody libraries with fixed frameworks). Flat-template
+inputs only in this release; order-form support is a later pass. No change to any existing
+output when the new column is absent.
+
+### Added
+- **`Parent DNA ORF` input column** (optional, per row). Accepted on the Standard,
+  custom-codon-table, and new-format / gene-pool CSV inputs (aliases `parent_dna_orf`,
+  `parent_orf`). Blank → normal optimization; populated → the row is matched to that
+  parent. A sheet freely mixes matched and normal rows.
+- **Amino-acid alignment seeding.** The variant is globally aligned to the parent at the
+  amino-acid level (Biopython `PairwiseAligner`, affine gaps — no new dependency), so
+  conserved frameworks **both upstream and downstream** of a length-variable region
+  re-register onto the parent instead of drifting out of position after the first indel.
+  Then, per residue: conserved residue → reuse the parent codon verbatim; substituted
+  residue → the host-legal synonymous codon with the smallest nucleotide distance to the
+  parent's (ties toward higher usage); inserted residue → optimized normally.
+- **RE/motif/GC rules stay hard constraints.** The parent-derived codons are only a seed;
+  `repair_orf` still removes restriction sites, forbidden motifs and GC violations, and in
+  parent mode prefers the legal replacement nearest the parent codon (minimal drift). A
+  site inside the parent is removed when that site is requested.
+- **Per-row match stats** in the results workbook when the column is present:
+  `Parent DNA Identity (%)`, `Parent Codons Reused`, `Parent Codons Substituted`,
+  `Residues Inserted vs Parent`, `Residues Deleted vs Parent`.
+- **`template_jsdt_parent_match.csv`** demonstrating the column.
+
+### Validated
+- 7 new offline tests (35 total): framework reuse across a CDR3 indel, verbatim match for
+  an unchanged protein with no constraints, RE removal overriding the parent, invalid-parent
+  rejection (out-of-frame / internal stop / non-DNA), and an end-to-end CSV run exposing the
+  stat columns. Existing non-parent runs are byte-identical (the repair tiebreak adds a
+  constant when no parent is supplied).
+
 ## 2.19
 
 Added an optional second output for order-form inputs: the submitted form itself,

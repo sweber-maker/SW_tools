@@ -62,7 +62,22 @@ and are also downloadable from the page.
 - `runs/` holds uploaded inputs and generated outputs; it is git-ignored. Delete it any
   time to reclaim space.
 
+## Stopping runs
+
+- **Stop** on a file cancels just that file; **Stop all** cancels the whole run — both
+  without taking the server down. Stopping kills the worker's entire process tree
+  (parent + parallel children), so nothing is left running.
+- `Ctrl+C` in the terminal stops the server and kills any running workers on the way out.
+- Runs are fully isolated (each gets its own worker-slot pool), so a stuck or stopped run
+  can never block a future run. Old run folders are auto-pruned (keep the newest
+  `JSDT_MAX_RUNS`, default 25) so disk never fills.
+- Optional watchdog: set `JSDT_JOB_TIMEOUT=<seconds>` to auto-stop any single file that
+  runs longer than that (0 = off, the default).
+
 ## Changelog
 
+- **1.02** — Stop button per file + Stop all; elapsed shown as H:MM:SS; robustness:
+  process-tree kills, per-run isolation, shutdown cleanup, run-folder pruning, optional
+  per-file watchdog.
 - **1.01** — initial release: stdlib web UI, drag-and-drop + multi-file chooser,
   N-way parallel runs, live progress, per-file + ZIP downloads, filled order-form output.

@@ -19,6 +19,7 @@ only if you enable parquet) are required — no web framework.
 import json
 import os
 import re
+import signal
 import shutil
 import subprocess
 import sys
@@ -32,7 +33,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs
 
-APP_VERSION = "1.01"
+APP_VERSION = "1.02"
 HERE = Path(__file__).resolve().parent
 
 
@@ -53,6 +54,10 @@ WORKER = _find_worker()
 RUNS_DIR = HERE / "runs"
 RUNS_DIR.mkdir(exist_ok=True)
 CPU = os.cpu_count() or 4
+# Per-file watchdog (seconds); 0 = off. A runaway worker is killed so its slot frees.
+JOB_TIMEOUT = int(os.environ.get("JSDT_JOB_TIMEOUT", "0") or "0")
+# Keep disk tidy: prune older finished run folders beyond this many.
+MAX_RUNS_KEEP = int(os.environ.get("JSDT_MAX_RUNS", "25") or "25")
 
 # run_id -> {"dir": Path, "parallelism": int, "jobs": {job_id: job_dict}, "order": [job_id,...]}
 RUNS = {}
@@ -192,12 +197,62 @@ def job_outputs(run, job):
     return found
 
 
+def kill_process_tree(proc):
+    """Terminate a worker AND any parallel children it forked/spawned, cross-platform.
+    Workers run in their own process group / session (see run_one) so one signal
+    takes the whole tree down — no orphaned optimizer processes left behind."""
+    if proc is None:
+        return
+    try:
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        else:
+            os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
+    except Exception:
+        try:
+            proc.terminate()
+        except Exception:
+            pass
+
+
+def prune_runs(keep=MAX_RUNS_KEEP):
+    """Delete the oldest FINISHED run folders so disk never gums up future runs.
+    Never touches a run that still has queued/running work."""
+    try:
+        dirs = [d for d in RUNS_DIR.iterdir() if d.is_dir()]
+    except Exception:
+        return
+    with LOCK:
+        active = {run["dir"].name for run in RUNS.values()
+                  if any(j["state"] in ("queued", "running") for j in run["jobs"].values())}
+    candidates = sorted((d for d in dirs if d.name not in active),
+                        key=lambda d: d.stat().st_mtime, reverse=True)
+    for d in candidates[max(0, keep):]:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def cleanup_all():
+    """Kill every still-running worker (called on shutdown) so nothing is orphaned."""
+    with LOCK:
+        procs = [j.get("proc") for run in RUNS.values() for j in run["jobs"].values()
+                 if j.get("proc") is not None and j["state"] == "running"]
+    for p in procs:
+        kill_process_tree(p)
+
+
 def run_one(run_id, job_id, sem):
     with LOCK:
         run = RUNS[run_id]
         job = run["jobs"][job_id]
     with sem:
+        # A fresh Semaphore is created per run, so a stuck/old run can never hold a
+        # slot that a FUTURE run needs — runs are fully isolated from each other.
         with LOCK:
+            if job.get("cancelled"):
+                job["state"] = "cancelled"
+                job["ended"] = time.time()
+                return
             job["state"] = "running"
             job["started"] = time.time()
         cmd = [sys.executable, str(WORKER),
@@ -207,11 +262,26 @@ def run_one(run_id, job_id, sem):
                "--settings", str(run["dir"] / "settings.json"),
                "--output-stem", job["stem"]]
         log = (job["dir"] / "worker.log").open("w", encoding="utf-8")
+        code = -1
+        timed_out = False
         try:
-            proc = subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT)
-            code = proc.returncode
+            # Own process group (POSIX) / group (Windows) so kill_process_tree can
+            # reap the worker and its multiprocessing children together.
+            popen_kw = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
+                        if os.name == "nt" else {"start_new_session": True})
+            proc = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, **popen_kw)
+            with LOCK:
+                job["proc"] = proc
+                cancel_now = job.get("cancelled")
+            if cancel_now:
+                kill_process_tree(proc)
+            try:
+                code = proc.wait(timeout=(JOB_TIMEOUT or None))
+            except subprocess.TimeoutExpired:
+                timed_out = True
+                kill_process_tree(proc)
+                code = proc.wait()
         except Exception as e:
-            code = -1
             try:
                 log.write(f"\nLAUNCH ERROR: {e}\n")
             except Exception:
@@ -222,7 +292,13 @@ def run_one(run_id, job_id, sem):
         with LOCK:
             job["returncode"] = code
             job["ended"] = time.time()
-            if code == 0 and st.get("state") == "done":
+            job["proc"] = None
+            if job.get("cancelled"):
+                job["state"] = "cancelled"
+            elif timed_out:
+                job["state"] = "error"
+                job["error"] = f"Stopped by watchdog after {JOB_TIMEOUT}s (set JSDT_JOB_TIMEOUT=0 to disable)."
+            elif code == 0 and st.get("state") == "done":
                 job["state"] = "done"
             else:
                 job["state"] = "error"
@@ -235,6 +311,30 @@ def run_one(run_id, job_id, sem):
                         msg = ""
                     msg = msg or f"worker exited with code {code}"
                 job["error"] = msg[:1200]
+
+
+def cancel_run(run_id, job_id=None):
+    """Cancel one job (job_id) or the whole run. Queued jobs are skipped before they
+    start; running jobs have their process tree killed. Returns True if the run exists."""
+    procs = []
+    with LOCK:
+        run = RUNS.get(run_id)
+        if not run:
+            return False
+        targets = [job_id] if job_id else list(run["order"])
+        for jid in targets:
+            job = run["jobs"].get(jid)
+            if not job or job["state"] in ("done", "error", "cancelled"):
+                continue
+            job["cancelled"] = True
+            if job.get("proc") is not None and job["state"] == "running":
+                procs.append(job["proc"])
+            elif job["state"] == "queued":
+                job["state"] = "cancelled"
+                job["ended"] = time.time()
+    for proc in procs:
+        kill_process_tree(proc)
+    return True
 
 
 def start_run(filenames, file_bytes, settings, parallelism, cores_per_file):
@@ -261,12 +361,13 @@ def start_run(filenames, file_bytes, settings, parallelism, cores_per_file):
         jobs[job_id] = {
             "id": job_id, "filename": fn, "stem": stems[i], "input": inp,
             "dir": jdir, "state": "queued", "returncode": None, "error": None,
-            "started": None, "ended": None,
+            "started": None, "ended": None, "proc": None, "cancelled": False,
         }
         order.append(job_id)
     with LOCK:
         RUNS[run_id] = {"dir": run_dir, "parallelism": parallelism, "jobs": jobs,
                         "order": order, "created": time.time()}
+    prune_runs()  # keep disk tidy; never removes an active run
     sem = threading.Semaphore(parallelism)
     for job_id in order:
         threading.Thread(target=run_one, args=(run_id, job_id, sem), daemon=True).start()
@@ -298,7 +399,7 @@ def run_status(run_id):
             "error": job["error"],
             "outputs": job_outputs(run, {"stem": job["stem"]}),
         })
-    done = all(j["state"] in ("done", "error") for j in out_jobs)
+    done = all(j["state"] in ("done", "error", "cancelled") for j in out_jobs)
     return {"run_id": run_id, "jobs": out_jobs, "all_done": done,
             "parallelism": run["parallelism"]}
 
@@ -379,6 +480,16 @@ class Handler(BaseHTTPRequestHandler):
     # ---- POST ----
     def do_POST(self):
         u = urlparse(self.path)
+        if u.path == "/api/cancel":
+            qs = parse_qs(u.query)
+            # drain any body so the connection stays clean
+            length = int(self.headers.get("Content-Length") or 0)
+            if length:
+                self.rfile.read(length)
+            rid = qs.get("run_id", [""])[0]
+            jid = qs.get("job_id", [None])[0]
+            ok = cancel_run(rid, jid)
+            return self._json(200 if ok else 404, {"ok": ok})
         if u.path != "/api/run":
             return self._json(404, {"error": "not found"})
         length = int(self.headers.get("Content-Length") or 0)
@@ -465,6 +576,11 @@ INDEX_HTML = r"""<!doctype html>
   .pill.running{background:color-mix(in srgb,var(--accent) 16%,transparent);color:var(--accent)}
   .pill.done{background:var(--okbg);color:var(--ok)}
   .pill.error{background:var(--errbg);color:var(--err)}
+  .pill.cancelled{background:var(--chip);color:var(--muted)}
+  .jhead{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
+  .mini{appearance:none;border:1px solid var(--line);background:var(--card);color:var(--err);
+        border-radius:7px;padding:4px 10px;font:inherit;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap}
+  .mini:hover{background:var(--errbg)}
   .dl{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
   .dl a{font-size:12px;text-decoration:none;border:1px solid var(--line);border-radius:8px;padding:6px 10px;color:var(--ink);background:var(--card)}
   .dl a.form{border-color:var(--accent);color:var(--accent);font-weight:600}
@@ -611,6 +727,19 @@ $('run').addEventListener('click',async()=>{
 });
 
 function pill(state){return `<span class="pill ${state}">${state}</span>`;}
+function fmtDur(sec){
+  if(sec==null) return '';
+  sec=Math.max(0,Math.floor(sec));
+  const h=Math.floor(sec/3600), m=Math.floor((sec%3600)/60), s=sec%60;
+  const p=n=>String(n).padStart(2,'0');
+  return `${h}:${p(m)}:${p(s)}`;
+}
+async function cancelJob(runId,jobId){
+  try{ await fetch('/api/cancel?run_id='+encodeURIComponent(runId)+'&job_id='+encodeURIComponent(jobId),{method:'POST'}); }catch(e){}
+}
+async function cancelAll(runId){
+  try{ await fetch('/api/cancel?run_id='+encodeURIComponent(runId),{method:'POST'}); }catch(e){}
+}
 
 async function poll(runId){
   const results=$('results');
@@ -632,14 +761,17 @@ function renderRun(st, runId){
   let head = `<div class="card"><div class="top">
       <div><b>${st.jobs.length}</b> file(s) · up to <b>${st.parallelism}</b> in parallel
         ${st.all_done?pill('done'):pill('running')}</div>
-      ${anyOut?`<a class="btn ghost" style="text-decoration:none" href="/api/zip?run_id=${runId}">Download all (ZIP)</a>`:''}
+      <div style="display:flex;gap:8px">
+        ${st.all_done?'':`<button class="btn ghost" onclick="cancelAll('${runId}')">Stop all</button>`}
+        ${anyOut?`<a class="btn ghost" style="text-decoration:none" href="/api/zip?run_id=${runId}">Download all (ZIP)</a>`:''}
+      </div>
     </div></div>`;
   let cards = st.jobs.map(j=>{
     const pct = j.total ? Math.min(100, Math.round(100*j.current/j.total)) : (j.state==='done'?100:0);
     const counts = (j.total||j.success||j.failed)
       ? `${j.current||0}/${j.total||'?'} · ✓ ${j.success||0} · ✗ ${j.failed||0}` : '';
     const rate = j.rate ? ` · ${j.rate}/s` : '';
-    const el = j.elapsed!=null ? ` · ${j.elapsed}s` : '';
+    const el = j.elapsed!=null ? ` · ${fmtDur(j.elapsed)}` : '';
     let dl='';
     if(j.outputs && j.outputs.length){
       dl='<div class="dl">'+j.outputs.map(o=>
@@ -647,8 +779,10 @@ function renderRun(st, runId){
       ).join('')+'</div>';
     }
     const err = j.state==='error' ? `<div class="errbox">${(j.error||'failed').replace(/</g,'&lt;')}</div>`:'';
+    const active = (j.state==='queued'||j.state==='running');
+    const stop = active ? `<button class="mini" onclick="cancelJob('${runId}','${j.id}')">Stop</button>` : '';
     return `<div class="job">
-      <h3>${j.filename} ${pill(j.state)}</h3>
+      <div class="jhead"><h3>${j.filename} ${pill(j.state)}</h3>${stop}</div>
       <div class="bar"><i style="width:${pct}%"></i></div>
       <div class="meta">${counts}${rate}${el} ${j.message?('· '+j.message):''}</div>
       ${dl}${err}
@@ -665,18 +799,24 @@ function renderRun(st, runId){
 def main():
     port = int(os.environ.get("PORT", "8765"))
     host = os.environ.get("HOST", "127.0.0.1")
+    prune_runs()  # clear leftovers from previous sessions up front
+    ThreadingHTTPServer.allow_reuse_address = True   # port frees immediately on restart
+    ThreadingHTTPServer.daemon_threads = True        # request threads never block shutdown
     httpd = ThreadingHTTPServer((host, port), Handler)
     url = f"http://{host}:{port}/"
     print(f"JSDT Optimizer web app v{APP_VERSION}")
     print(f"  engine : {WORKER}")
-    print(f"  cores  : {CPU} detected")
+    print(f"  cores  : {CPU} detected   watchdog: {JOB_TIMEOUT or 'off'}")
     print(f"  serving: {url}  (Ctrl+C to stop)")
     if os.environ.get("JSDT_NO_BROWSER") != "1":
         threading.Thread(target=lambda: (time.sleep(0.6), webbrowser.open(url)), daemon=True).start()
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
-        print("\nbye")
+        print("\nstopping… killing any running workers")
+    finally:
+        cleanup_all()        # never leave an orphaned optimizer process behind
+        httpd.shutdown()
 
 
 if __name__ == "__main__":

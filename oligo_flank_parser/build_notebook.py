@@ -54,21 +54,10 @@ def _template():
     return _template_cache[0]
 
 
-def _parse_upload(name, encoded):
-    try:
-        result = ofp.parse_file(name, base64.b64decode(encoded, validate=True), _template)
-        zip_name, data = ofp.bundle(result)
-        return {{"name": zip_name, "data": base64.b64encode(data).decode("ascii"),
-                "message": ofp.summary(result) + "\\nZIP: " + ", ".join(result["files"])}}
-    except ofp.ParseError as exc:
-        return {{"error": str(exc)}}
-    except Exception as exc:  # surface unexpected problems in the page, not a silent hang
-        return {{"error": type(exc).__name__ + ": " + str(exc)}}
-
-
+_uploader = ofp.Upload(_template)
 _host = "flank_" + uuid.uuid4().hex
-output.register_callback(_host + ".parse", lambda name, data: JSON(_parse_upload(name, data)))
-display(HTML(UPLOAD_HTML.replace("__HOST_ID__", _host).replace("__CALLBACK__", _host + ".parse")
+output.register_callback(_host + ".upload", lambda *args: JSON(_uploader.receive_json(*args)))
+display(HTML(UPLOAD_HTML.replace("__HOST_ID__", _host).replace("__CALLBACK__", _host + ".upload")
              .replace("__VERSION__", ofp.VERSION).replace("__ACCEPT__", "{accept}")))
 '''
     nb = {

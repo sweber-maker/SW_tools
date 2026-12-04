@@ -1,3 +1,5 @@
+test_chunked_upload_reassembles (test_oligo_flank_parser.FlankTests.test_chunked_upload_reassembles) ... ok
+test_chunked_upload_reports_errors (test_oligo_flank_parser.FlankTests.test_chunked_upload_reports_errors) ... ok
 test_csv_with_header (test_oligo_flank_parser.FlankTests.test_csv_with_header) ... ok
 test_fasta_multiline (test_oligo_flank_parser.FlankTests.test_fasta_multiline) ... ok
 test_find_flanks (test_oligo_flank_parser.FlankTests.test_find_flanks) ... ok
@@ -7,6 +9,7 @@ test_mgf_form_blank_names (test_oligo_flank_parser.FlankTests.test_mgf_form_blan
 test_mgf_form_existing_flanks_are_kept (test_oligo_flank_parser.FlankTests.test_mgf_form_existing_flanks_are_kept) ... ok
 test_mgf_form_input (test_oligo_flank_parser.FlankTests.test_mgf_form_input) ... ok
 test_notebook_embeds_current_module (test_oligo_flank_parser.FlankTests.test_notebook_embeds_current_module) ... ok
+test_notebook_uses_chunked_callback (test_oligo_flank_parser.FlankTests.test_notebook_uses_chunked_callback) ... ok
 test_rejects_aa_form (test_oligo_flank_parser.FlankTests.test_rejects_aa_form) ... ok
 test_rejects_single_and_non_dna (test_oligo_flank_parser.FlankTests.test_rejects_single_and_non_dna) ... ok
 test_short_flank_warning (test_oligo_flank_parser.FlankTests.test_short_flank_warning) ... ok
@@ -16,6 +19,6 @@ test_xlsx_plain_list (test_oligo_flank_parser.FlankTests.test_xlsx_plain_list) .
 test_private_fixtures (test_oligo_flank_parser.PrivateFixtureTests.test_private_fixtures) ... ok
 
 ----------------------------------------------------------------------
-Ran 16 tests in 12.605s
+Ran 19 tests in 12.735s
 
 OK

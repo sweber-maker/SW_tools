@@ -18,12 +18,31 @@
  const button=zone.querySelector('button'), results=host.querySelector('.results');
  const allowed=new RegExp('(' + '__ACCEPT__'.split(',').map(e=>e.replace('.','\\.')).join('|') + ')$','i');
  let busy=false;
+ // Base64 characters per chunk. A single multi-MB argument stalls Colab's browser<->kernel
+ // channel, so the file is streamed in pieces this size and reassembled on the kernel.
+ const CHUNK=2000000;
  const read=file=>new Promise((resolve,reject)=>{
    const reader=new FileReader();
    reader.onload=()=>resolve(reader.result.split(',')[1] || '');
    reader.onerror=()=>reject(new Error('Could not read this file. Please try again.'));
    reader.readAsDataURL(file);
  });
+ async function sendFile(file,status){
+   const payload=await read(file);
+   const uploadId=((self.crypto&&crypto.randomUUID&&crypto.randomUUID())||String(Math.random())).replace(/\W/g,'');
+   const total=Math.max(1,Math.ceil(payload.length/CHUNK));
+   let result=null;
+   for(let i=0;i<total;i++){
+     const isLast=i===total-1;
+     status.textContent=isLast?'Uploaded. Parsing on the server (large forms take ~30–60s)…'
+                               :('Uploading '+Math.round(((i+1)/total)*100)+'%…');
+     const response=await google.colab.kernel.invokeFunction(
+       '__CALLBACK__',[uploadId,file.name,i,total,payload.slice(i*CHUNK,(i+1)*CHUNK),isLast],{});
+     result=response.data['application/json'];
+     if(result&&result.error) throw new Error(result.error);
+   }
+   return result;
+ }
  async function processFiles(selected){
    if(busy || !selected.length) return;
    busy=true; button.disabled=true; input.disabled=true;
@@ -34,14 +53,12 @@
        const row=document.createElement('div'); row.style.margin='18px 0';
        const title=document.createElement('strong'); title.textContent=file.name;
        const status=document.createElement('pre'); status.style.cssText='white-space:pre-wrap;font-size:13px;margin:6px 0';
-       status.textContent='Parsing…';
+       status.textContent='Reading…';
        row.append(title,status); results.append(row);
        try{
          if(!allowed.test(file.name)) throw new Error('Unsupported file type. Use .xlsx, .csv, .tsv, .txt or FASTA.');
-         const payload=await read(file);
-         const response=await google.colab.kernel.invokeFunction('__CALLBACK__',[file.name,payload],{});
-         const result=response.data['application/json'];
-         if(result.error) throw new Error(result.error);
+         const result=await sendFile(file,status);
+         if(!result||!result.data) throw new Error('No output was returned. Please try again.');
          const bytes=Uint8Array.from(atob(result.data),c=>c.charCodeAt(0));
          const url=URL.createObjectURL(new Blob([bytes],{type:'application/zip'}));
          const link=document.createElement('a'); link.href=url; link.download=result.name; link.dataset.url=url;

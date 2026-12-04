@@ -1,5 +1,8 @@
 # Oligo flank parser changelog
 
+## 1.03 — 2026-12-04
+- Fixed large uploads hanging at "Parsing…" in Colab. The file was sent to the kernel as one argument; Colab's browser-to-kernel channel stalls on a ~40 MB payload (a 400,000-row form), so the compute never started. The page now streams the file in ~2 MB chunks, shows upload progress, and parses once all chunks arrive. Verified in a browser: a 5 MB file splits into 4 ordered chunks and reassembles losslessly.
+
 ## 1.02 — 2026-12-04
 - Large forms: a full 700k-row MGF workbook (tens of MB of XML) is now read with a streaming reader and the Sequence Input tab is regenerated instead of edited row by row. A 400,000-sequence form goes from a multi-minute hang to about 30 seconds end to end.
 - The stale calc chain is dropped so Excel rebuilds it on open; the workbook is already marked for full recalculation.

@@ -1,4 +1,4 @@
-# Oligo flank parser · 1.02
+# Oligo flank parser · 1.03
 
 [**Open in Google Colab**](https://colab.research.google.com/github/sweber-maker/SW_tools/blob/main/oligo_flank_parser/Oligo_Flank_Parser.ipynb)
 
@@ -7,7 +7,7 @@ Finds the shared 5′ and 3′ constant flanks in a set of oligos, trims them of
 ## Use it
 1. Open the Colab link and click **▶ Start oligo flank parser** once.
 2. Drop one or more files on the upload area, or click **Choose files**. Parsing starts automatically.
-3. Each file downloads as `<name>_parsed_v1.02.zip`.
+3. Each file downloads as `<name>_parsed_v1.03.zip`.
 
 ## Inputs
 | Input | How it is read |
@@ -20,8 +20,8 @@ Finds the shared 5′ and 3′ constant flanks in a set of oligos, trims them of
 A plain list is placed into the blank form in [`templates/MGF_SubmissionForm_Mar_2026.xlsx`](templates/MGF_SubmissionForm_Mar_2026.xlsx).
 
 ## Outputs (in the ZIP)
-- `<name>_parsed_v1.02.xlsx`: the MGF form. The upstream flank goes in *Order design and details* D14, the downstream flank in D17, and the trimmed sequences in *Sequence Input* column B, on the same rows as the source. Everything else in the form is left unchanged, and its checks (length, GC, fragment count) recalculate when the file is opened.
-- `<name>_parsed_v1.02.csv`: columns `Name, 5' Flank, Sequence, 3' Flank`. Unnamed rows get `seq_001`, `seq_002`, and so on.
+- `<name>_parsed_v1.03.xlsx`: the MGF form. The upstream flank goes in *Order design and details* D14, the downstream flank in D17, and the trimmed sequences in *Sequence Input* column B, on the same rows as the source. Everything else in the form is left unchanged, and its checks (length, GC, fragment count) recalculate when the file is opened.
+- `<name>_parsed_v1.03.csv`: columns `Name, 5' Flank, Sequence, 3' Flank`. Unnamed rows get `seq_001`, `seq_002`, and so on.
 
 ## Rules
 - 5′ flank = longest prefix shared by every sequence. 3′ flank = longest shared suffix of what remains, so the two flanks never overlap.
@@ -30,7 +30,7 @@ A plain list is placed into the blank form in [`templates/MGF_SubmissionForm_Mar
 - Warning (still produces output): a flank shorter than 20 bp (the form's minimum), non-ACGT characters, or more than 300,000 sequences (the form's soft cap; the hard cap is the 696,000-row sheet).
 
 ## Large pools
-Big forms are handled by streaming the input and regenerating the Sequence Input tab rather than editing its ~700,000 blank rows, so a 400,000-sequence form parses in well under a minute. The stale calculation chain is dropped and the workbook is marked for full recalculation, so counts and lengths recompute the first time Excel opens it.
+Big forms are handled by streaming the input and regenerating the Sequence Input tab rather than editing its ~700,000 blank rows, so a 400,000-sequence form parses in well under a minute. In Colab the file is streamed to the kernel in ~2 MB chunks (with a progress indicator) so large uploads do not stall the browser-to-kernel channel. The stale calculation chain is dropped and the workbook is marked for full recalculation, so counts and lengths recompute the first time Excel opens it.
 
 ## Developers
 ```bash
@@ -40,5 +40,5 @@ python oligo_flank_parser.py input1.xlsx list.fasta -o out/
 python -m unittest discover -s tests -v
 ```
 - `build_notebook.py <commit>` rebuilds the notebook by embedding `oligo_flank_parser.py` and `upload.html`. It pins the template download to that commit and checks its SHA-256. A test fails if the notebook and the module drift apart.
-- Customer example workbooks stay outside GitHub. `tests/private_fixtures.json` lists their hashes and expected results. Set `OFP_PRIVATE_FIXTURES=<folder>` to run them; without it the test is reported as skipped, not passed. Latest results: [`tests/test_results_v1.02.txt`](tests/test_results_v1.02.txt).
+- Customer example workbooks stay outside GitHub. `tests/private_fixtures.json` lists their hashes and expected results. Set `OFP_PRIVATE_FIXTURES=<folder>` to run them; without it the test is reported as skipped, not passed. Latest results: [`tests/test_results_v1.03.txt`](tests/test_results_v1.03.txt).
 - [Changelog](CHANGELOG.md). The original notebook is preserved in [`originals/`](originals/).

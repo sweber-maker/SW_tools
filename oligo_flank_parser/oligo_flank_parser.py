@@ -13,6 +13,7 @@ Accepted inputs: a filled MGF submission form (.xlsx), or a plain sequence list 
 The form is edited at the XML level so its formulas, dropdowns, protection and images
 are kept exactly as Twist ships them.
 """
+import base64
 import csv
 import html
 import io
@@ -21,7 +22,7 @@ import re
 import zipfile
 from pathlib import Path
 
-VERSION = "1.02"
+VERSION = "1.03"
 SUFFIX = "_parsed_v" + VERSION
 ORDER_SHEET = "Order design and details"
 SEQUENCE_SHEET = "Sequence Input"
@@ -510,6 +511,43 @@ def summary(result):
     ]
     lines += ["  WARNING: " + w for w in result["warnings"]]
     return "\n".join(lines)
+
+
+class Upload:
+    """Reassemble a file streamed from the Colab front-end in base64 chunks.
+
+    A 400k-row workbook is ~40 MB of base64. Colab's browser<->kernel channel stalls
+    on a single argument that large, so the page sends many small chunks in order and
+    only the final chunk triggers the parse. Chunks are keyed by upload id, and the
+    front-end uploads one file at a time, so parts always arrive in sequence.
+    """
+
+    def __init__(self, template_loader=None):
+        self._parts = {}
+        self._template_loader = template_loader
+
+    def receive(self, upload_id, name, index, total, chunk, is_last):
+        parts = self._parts.setdefault(upload_id, [])
+        parts.append(chunk)
+        if not is_last:
+            return {"ack": index, "received": len(parts)}
+        self._parts.pop(upload_id, None)
+        blob = base64.b64decode("".join(parts), validate=True)
+        result = parse_file(name, blob, self._template_loader)
+        zip_name, data = bundle(result)
+        return {"name": zip_name, "data": base64.b64encode(data).decode("ascii"),
+                "message": summary(result) + "\nZIP: " + ", ".join(result["files"])}
+
+    def receive_json(self, upload_id, name, index, total, chunk, is_last):
+        """Same as receive() but turns errors into a message the page can show."""
+        try:
+            return self.receive(upload_id, name, index, total, chunk, is_last)
+        except ParseError as exc:
+            self._parts.pop(upload_id, None)
+            return {"error": str(exc)}
+        except Exception as exc:  # surface unexpected problems instead of a silent hang
+            self._parts.pop(upload_id, None)
+            return {"error": type(exc).__name__ + ": " + str(exc)}
 
 
 def main(argv=None):

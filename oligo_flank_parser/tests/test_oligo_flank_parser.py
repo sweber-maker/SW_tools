@@ -169,6 +169,44 @@ class FlankTests(unittest.TestCase):
         result = ofp.parse_file("short.txt", "\n".join(seqs).encode())
         self.assertEqual(len([w for w in result["warnings"] if "20+" in w]), 2)
 
+    def test_chunked_upload_reassembles(self):
+        import base64
+        blob = form_with(self.names, self.full)
+        encoded = base64.b64encode(blob).decode("ascii")
+        chunks = [encoded[i:i + 7000] for i in range(0, len(encoded), 7000)]
+        self.assertGreater(len(chunks), 1)
+        uploader = ofp.Upload(lambda: TEMPLATE)
+        result = None
+        for i, chunk in enumerate(chunks):
+            is_last = i == len(chunks) - 1
+            result = uploader.receive_json("up1", "Customer_MGF.xlsx", i, len(chunks), chunk, is_last)
+            self.assertNotIn("error", result)
+            if not is_last:
+                self.assertEqual(result["ack"], i)
+        self.assertTrue(result["name"].endswith("_parsed_v" + ofp.VERSION + ".zip"))
+        payload = base64.b64decode(result["data"])
+        with zipfile.ZipFile(io.BytesIO(payload)) as zf:
+            self.assertEqual(sorted(zf.namelist()),
+                             sorted(["Customer_MGF" + "_parsed_v" + ofp.VERSION + ext for ext in (".xlsx", ".csv")]))
+        self.assertFalse(uploader._parts)  # buffers released after completion
+
+    def test_chunked_upload_reports_errors(self):
+        import base64
+        encoded = base64.b64encode(b"not a workbook").decode("ascii")
+        uploader = ofp.Upload(lambda: TEMPLATE)
+        result = uploader.receive_json("bad", "junk.txt", 0, 1, encoded, True)
+        self.assertIn("error", result)
+        self.assertFalse(uploader._parts)
+
+    def test_notebook_uses_chunked_callback(self):
+        import json
+        nb = json.loads((ROOT / "Oligo_Flank_Parser.ipynb").read_text())
+        code = "".join(nb["cells"][1]["source"])
+        self.assertIn("receive_json", code)
+        self.assertIn(".upload", code)
+        html = (ROOT / "upload.html").read_text()
+        self.assertIn("payload.slice", html)
+
     def test_notebook_embeds_current_module(self):
         import json
         nb = json.loads((ROOT / "Oligo_Flank_Parser.ipynb").read_text())

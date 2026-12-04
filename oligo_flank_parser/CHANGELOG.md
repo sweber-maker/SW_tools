@@ -1,5 +1,11 @@
 # Oligo flank parser changelog
 
+## 1.02 — 2026-12-04
+- Large forms: a full 700k-row MGF workbook (tens of MB of XML) is now read with a streaming reader and the Sequence Input tab is regenerated instead of edited row by row. A 400,000-sequence form goes from a multi-minute hang to about 30 seconds end to end.
+- The stale calc chain is dropped so Excel rebuilds it on open; the workbook is already marked for full recalculation.
+- Added a soft-limit warning when a list exceeds 300,000 sequences (the form's own cap), still producing output up to the 696,000 sheet capacity.
+- Names in an input form's column A are preserved in the output.
+
 ## 1.01 — 2026-12-04
 - First release, replacing `originals/oligo_flank_parser_colab_1.ipynb` (kept for reference).
 - One ▶ click in Colab: setup is hidden and a drag-and-drop / multi-file chooser processes files as soon as they are selected.

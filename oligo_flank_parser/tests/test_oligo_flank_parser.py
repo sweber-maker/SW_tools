@@ -64,12 +64,14 @@ class FlankTests(unittest.TestCase):
         self.assertEqual(order["D14"].value, UP)
         self.assertEqual(order["D17"].value, DOWN)
         self.assertEqual(order["D10"].value, "DNA")
-        seq_rows = [r for r in wb[ofp.SEQUENCE_SHEET].iter_rows(min_row=3, max_row=3 + len(self.inserts),
-                                                                 max_col=2, values_only=True)]
-        self.assertEqual([r[1] for r in seq_rows[:-1]], self.inserts)
-        self.assertIsNone(seq_rows[-1][1])
+        last = 2 + len(self.inserts)
+        seq_rows = list(wb[ofp.SEQUENCE_SHEET].iter_rows(min_row=3, max_row=last, max_col=2, values_only=True))
+        self.assertEqual([r[1] for r in seq_rows], self.inserts)
+        trailing = list(wb[ofp.SEQUENCE_SHEET].iter_rows(min_row=last + 1, max_row=last + 1,
+                                                         max_col=2, values_only=True))
+        self.assertTrue(not trailing or trailing[0][1] in (None, ""))
         if names:
-            self.assertEqual([r[0] for r in seq_rows[:-1]], names)
+            self.assertEqual([r[0] for r in seq_rows], names)
         wb.close()
         return rows
 
@@ -123,12 +125,17 @@ class FlankTests(unittest.TestCase):
         result = ofp.parse_file("list.txt", "\n".join(self.full).encode())
         out = next(v for k, v in result["files"].items() if k.endswith(".xlsx"))
         with zipfile.ZipFile(io.BytesIO(TEMPLATE)) as a, zipfile.ZipFile(io.BytesIO(out)) as b:
-            self.assertEqual(a.namelist(), b.namelist())
+            # calcChain is rebuilt by Excel, so it is dropped along with its references.
+            self.assertEqual(set(a.namelist()) - {"xl/calcChain.xml"}, set(b.namelist()))
+            self.assertNotIn("xl/calcChain.xml", b.namelist())
             paths = ofp._sheet_paths(a)
-            changed = {paths[ofp.ORDER_SHEET], paths[ofp.SEQUENCE_SHEET], "xl/workbook.xml"}
-            for name in a.namelist():
+            changed = {paths[ofp.ORDER_SHEET], paths[ofp.SEQUENCE_SHEET], "xl/workbook.xml",
+                       "[Content_Types].xml", "xl/_rels/workbook.xml.rels"}
+            for name in b.namelist():
                 if name not in changed:
                     self.assertEqual(a.read(name), b.read(name), name)
+            self.assertNotIn("calcChain", b.read("[Content_Types].xml").decode())
+            self.assertNotIn("calcChain", b.read("xl/_rels/workbook.xml.rels").decode())
             order = b.read(paths[ofp.ORDER_SHEET]).decode()
             self.assertIn("<dataValidations", order)
             self.assertIn('fullCalcOnLoad="1"', b.read("xl/workbook.xml").decode())

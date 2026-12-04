@@ -21,12 +21,13 @@ import re
 import zipfile
 from pathlib import Path
 
-VERSION = "1.01"
+VERSION = "1.02"
 SUFFIX = "_parsed_v" + VERSION
 ORDER_SHEET = "Order design and details"
 SEQUENCE_SHEET = "Sequence Input"
 FIRST_SEQUENCE_ROW = 3
 MAX_SEQUENCES = 696000
+SOFT_SEQUENCE_LIMIT = 300000
 MIN_FLANK_BP = 20
 UPSTREAM_CELL = "D14"
 DOWNSTREAM_CELL = "D17"
@@ -205,30 +206,37 @@ def is_mgf_form(blob):
 
 
 def read_mgf_form(blob):
-    """Return (records keyed by row, existing upstream, existing downstream, format)."""
-    with zipfile.ZipFile(io.BytesIO(blob)) as zf:
-        paths = _sheet_paths(zf)
-        shared = _shared_strings(zf)
-        order = zf.read(paths[ORDER_SHEET]).decode("utf-8")
-        seq_xml = zf.read(paths[SEQUENCE_SHEET]).decode("utf-8")
-    order_vals = {}
-    for m in _CELL_RE.finditer(order):
-        ref = m.group(1) + m.group(2)
-        if ref in (UPSTREAM_CELL, DOWNSTREAM_CELL, FORMAT_CELL):
-            order_vals[ref] = _cell_value(m.group(3), m.group(4), shared).strip()
-    rows = {}
-    for m in _CELL_RE.finditer(seq_xml):
-        col, row = m.group(1), int(m.group(2))
-        if col in ("A", "B") and row >= FIRST_SEQUENCE_ROW:
-            value = _cell_value(m.group(3), m.group(4), shared).strip()
-            if value:
-                rows.setdefault(row, ["", ""])[col == "B"] = value
-    records = {r: (name, clean_sequence(seq)) for r, (name, seq) in sorted(rows.items()) if seq}
-    orphans = [r for r, (name, seq) in rows.items() if name and not seq]
+    """Return (ordered {row:(name,seq)}, upstream, downstream, format).
+
+    Streams both sheets with openpyxl's read-only reader so a 700k-row form (tens of MB
+    of XML) is read in a single forward pass instead of a whole-document regex scan.
+    """
+    import warnings
+    import openpyxl
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        wb = openpyxl.load_workbook(io.BytesIO(blob), read_only=True, data_only=True)
+    try:
+        order_vals = {}
+        for row in wb[ORDER_SHEET].iter_rows(min_row=10, max_row=17, min_col=4, max_col=4):
+            for cell in row:
+                if cell.coordinate in (UPSTREAM_CELL, DOWNSTREAM_CELL, FORMAT_CELL):
+                    order_vals[cell.coordinate] = ("" if cell.value is None else str(cell.value)).strip()
+        rows, orphans = {}, []
+        for offset, values in enumerate(
+                wb[SEQUENCE_SHEET].iter_rows(min_row=FIRST_SEQUENCE_ROW, max_col=2, values_only=True)):
+            name = "" if not values or values[0] is None else str(values[0]).strip()
+            seq = "" if len(values) < 2 or values[1] is None else str(values[1]).strip()
+            if seq:
+                rows[FIRST_SEQUENCE_ROW + offset] = (name, clean_sequence(seq))
+            elif name:
+                orphans.append(FIRST_SEQUENCE_ROW + offset)
+    finally:
+        wb.close()
     if orphans:
         raise ParseError(f"Sequence Input row {min(orphans)} has a name but no sequence "
                          f"({len(orphans)} affected).")
-    return (records, clean_sequence(order_vals.get(UPSTREAM_CELL)),
+    return (rows, clean_sequence(order_vals.get(UPSTREAM_CELL)),
             clean_sequence(order_vals.get(DOWNSTREAM_CELL)), order_vals.get(FORMAT_CELL, ""))
 
 
@@ -321,24 +329,81 @@ def _force_recalc(workbook_xml):
                   + ' fullCalcOnLoad="1"' + m.group(2) + ">", workbook_xml, count=1)
 
 
-def write_mgf_form(base_blob, sequence_updates, upstream, downstream, set_format_dna=False):
+def _build_sequence_sheet(template_xml, row_cells, start_row=FIRST_SEQUENCE_ROW):
+    """Regenerate the Sequence Input body instead of editing the template's ~700k blank rows.
+
+    Header rows (r < start_row) are copied verbatim; every populated entry becomes one
+    freshly written ``<row>`` at its own row number, so cost scales with the number of
+    sequences rather than the size of the blank template. ``row_cells`` is an ordered
+    ``{row: {'A': name, 'B': sequence}}`` mapping.
+    """
+    open_tag = re.search(r"<sheetData[^>]*>", template_xml)
+    if open_tag is None:  # empty <sheetData/>
+        head, _, tail = template_xml.partition("<sheetData/>")
+        prefix, suffix, header = head + "<sheetData>", "</sheetData>" + tail, ""
+    else:
+        start, end = open_tag.end(), template_xml.index("</sheetData>")
+        prefix, suffix = template_xml[:start], template_xml[end:]
+        header_parts = []
+        for m in _ROW_RE.finditer(template_xml, start, end):  # lazy: stops at first data row
+            if int(m.group(1)) < start_row:
+                header_parts.append(m.group(0))
+            else:
+                break
+        header = "".join(header_parts)
+    out = [prefix, header]
+    for row in sorted(row_cells):
+        cells = row_cells[row]
+        name = cells.get("A")
+        pieces = [f'<c r="A{row}" s="61" t="inlineStr"><is><t>{_xml_text(name)}</t></is></c>'
+                  if name else f'<c r="A{row}" s="61"/>']
+        bstyle = "70" if row == start_row else "62"  # row 3 carries a distinct style in the template
+        pieces.append(f'<c r="B{row}" s="{bstyle}" t="inlineStr"><is><t>'
+                      f'{_xml_text(cells.get("B", ""))}</t></is></c>')
+        pieces.append(f'<c r="AF{row}"><f>IF(B{row}="","",LEN(B{row}))</f></c>')
+        out.append(f'<row r="{row}">{"".join(pieces)}</row>')
+    out.append(suffix)
+    return "".join(out)
+
+
+def _drop_calc_chain(name, data, zf):
+    """Return edited bytes that forget the stale calcChain, or None to drop the part.
+
+    The calc chain lists every formula cell in calc order; regenerating the sheet changes
+    which cells exist, so the chain is removed and its references stripped. Excel rebuilds
+    it on open because the workbook is marked for a full recalculation.
+    """
+    if name == "xl/calcChain.xml":
+        return None
+    if name == "[Content_Types].xml":
+        return re.sub(r'<Override PartName="/xl/calcChain\.xml"[^>]*/>', "", data.decode("utf-8")).encode("utf-8")
+    if name == "xl/_rels/workbook.xml.rels":
+        return re.sub(r'<Relationship [^>]*?calcChain\.xml"[^>]*?/>', "", data.decode("utf-8")).encode("utf-8")
+    return data
+
+
+def write_mgf_form(base_blob, sequence_rows, upstream, downstream, set_format_dna=False):
     with zipfile.ZipFile(io.BytesIO(base_blob)) as zf:
         paths = _sheet_paths(zf)
         replaced = {
-            paths[SEQUENCE_SHEET]: _drop_cached_results(_rewrite_rows(
-                zf.read(paths[SEQUENCE_SHEET]).decode("utf-8"), sequence_updates, {"A": "61", "B": "62"})),
-            "xl/workbook.xml": _force_recalc(zf.read("xl/workbook.xml").decode("utf-8")),
+            paths[SEQUENCE_SHEET]: _build_sequence_sheet(
+                zf.read(paths[SEQUENCE_SHEET]).decode("utf-8"), sequence_rows).encode("utf-8"),
+            "xl/workbook.xml": _force_recalc(zf.read("xl/workbook.xml").decode("utf-8")).encode("utf-8"),
         }
         order_updates = {14: {"D": upstream}, 17: {"D": downstream}}
         if set_format_dna:
             order_updates[10] = {"D": "DNA"}
         replaced[paths[ORDER_SHEET]] = _drop_cached_results(
-            _rewrite_rows(zf.read(paths[ORDER_SHEET]).decode("utf-8"), order_updates))
+            _rewrite_rows(zf.read(paths[ORDER_SHEET]).decode("utf-8"), order_updates)).encode("utf-8")
         out = io.BytesIO()
         with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as dst:
             for info in zf.infolist():
-                data = replaced[info.filename].encode("utf-8") if info.filename in replaced else zf.read(info)
-                dst.writestr(info, data, compress_type=zipfile.ZIP_DEFLATED)
+                data = replaced.get(info.filename)
+                if data is None:
+                    data = _drop_calc_chain(info.filename, zf.read(info), zf)
+                    if data is None:
+                        continue  # calcChain.xml removed entirely
+                dst.writestr(info.filename, data, compress_type=zipfile.ZIP_DEFLATED)
     return out.getvalue()
 
 
@@ -384,6 +449,9 @@ def parse_file(filename, blob, template_loader=None):
 
     if len(seqs) > MAX_SEQUENCES:
         raise ParseError(f"{len(seqs):,} sequences exceeds the form limit of {MAX_SEQUENCES:,}.")
+    if len(seqs) > SOFT_SEQUENCE_LIMIT:
+        warnings_.append(f"{len(seqs):,} sequences is above the form's {SOFT_SEQUENCE_LIMIT:,} "
+                         "soft limit; the form flags this and Twist may ask you to split the pool.")
     five, three, inserts = find_flanks(seqs)
     if old_up or old_down:
         warnings_.append("The form already had flanks; the detected shared sequence was added "
@@ -399,7 +467,7 @@ def parse_file(filename, blob, template_loader=None):
     updates = {}
     for row, name, insert in zip(row_ids, names, inserts):
         cells = {"B": insert}
-        if mode == "sequence list" and name:
+        if name:  # the sheet is rewritten wholesale, so names must be re-emitted for both modes
             cells["A"] = name
         updates[row] = cells
     xlsx = write_mgf_form(base, updates, upstream, downstream, set_format_dna=(mode == "sequence list"))

@@ -1,0 +1,197 @@
+"""Synthetic tests for the oligo flank parser. Run: python -m unittest discover oligo_flank_parser/tests"""
+import csv
+import io
+import random
+import sys
+import unittest
+import warnings
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+import oligo_flank_parser as ofp  # noqa: E402
+
+import openpyxl  # noqa: E402
+
+UP = "ACTGACTGCAGTCGTACGATGCAAGT"      # 26 bp
+DOWN = "GGATCCTTGACGCAGTTCAGCTAG"       # 24 bp
+TEMPLATE = ofp.DEFAULT_TEMPLATE.read_bytes()
+
+
+def synthetic(n=12, seed=7):
+    rng = random.Random(seed)
+    inserts = []
+    while len(inserts) < n:
+        ins = "".join(rng.choice("ACGT") for _ in range(rng.randint(60, 90)))
+        # Distinct first/last bases keep the expected flanks exactly UP/DOWN.
+        ins = "ACGT"[len(inserts) % 4] + ins + "ACGT"[(len(inserts) + 1) % 4]
+        inserts.append(ins)
+    return inserts
+
+
+def load(blob):
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        return openpyxl.load_workbook(io.BytesIO(blob), read_only=True)
+
+
+def form_with(names, seqs, up="", down=""):
+    updates = {i + 3: ({"A": n} if n else {}) | {"B": s} for i, (n, s) in enumerate(zip(names, seqs))}
+    return ofp.write_mgf_form(TEMPLATE, updates, up, down)
+
+
+class FlankTests(unittest.TestCase):
+    def setUp(self):
+        self.inserts = synthetic()
+        self.full = [UP + s + DOWN for s in self.inserts]
+        self.names = [f"var_{i}" for i in range(len(self.full))]
+
+    def check(self, result, names=None):
+        self.assertEqual(result["five_prime"], UP)
+        self.assertEqual(result["three_prime"], DOWN)
+        self.assertEqual(result["count"], len(self.inserts))
+        stem = Path(result["source"]).stem + "_parsed_v" + ofp.VERSION
+        self.assertEqual(set(result["files"]), {stem + ".xlsx", stem + ".csv"})
+        rows = list(csv.reader(io.StringIO(result["files"][stem + ".csv"].decode("utf-8-sig"))))
+        self.assertEqual(rows[0], ["Name", "5' Flank", "Sequence", "3' Flank"])
+        self.assertEqual([r[2] for r in rows[1:]], self.inserts)
+        self.assertTrue(all(r[1] == UP and r[3] == DOWN for r in rows[1:]))
+        if names:
+            self.assertEqual([r[0] for r in rows[1:]], names)
+        wb = load(result["files"][stem + ".xlsx"])
+        order = wb[ofp.ORDER_SHEET]
+        self.assertEqual(order["D14"].value, UP)
+        self.assertEqual(order["D17"].value, DOWN)
+        self.assertEqual(order["D10"].value, "DNA")
+        seq_rows = [r for r in wb[ofp.SEQUENCE_SHEET].iter_rows(min_row=3, max_row=3 + len(self.inserts),
+                                                                 max_col=2, values_only=True)]
+        self.assertEqual([r[1] for r in seq_rows[:-1]], self.inserts)
+        self.assertIsNone(seq_rows[-1][1])
+        if names:
+            self.assertEqual([r[0] for r in seq_rows[:-1]], names)
+        wb.close()
+        return rows
+
+    def test_find_flanks(self):
+        self.assertEqual(ofp.find_flanks(self.full), (UP, DOWN, self.inserts))
+
+    def test_flanks_do_not_overlap(self):
+        five, three, inserts = ofp.find_flanks(["AAAAAA" + "C" + "AAAAAA", "AAAAAA" + "G" + "AAAAAA"])
+        self.assertEqual((five, three, inserts), ("AAAAAA", "AAAAAA", ["C", "G"]))
+
+    def test_mgf_form_input(self):
+        blob = form_with(self.names, self.full)
+        self.check(ofp.parse_file("Customer_MGF.xlsx", blob), self.names)
+
+    def test_mgf_form_existing_flanks_are_kept(self):
+        blob = form_with(self.names, [s[5:-4] for s in self.full], up=UP[:5], down=DOWN[-4:])
+        result = ofp.parse_file("prefilled.xlsx", blob)
+        self.check(result, self.names)
+        self.assertTrue(result["warnings"])
+
+    def test_mgf_form_blank_names(self):
+        rows = self.check(ofp.parse_file("nonames.xlsx", form_with([""] * len(self.full), self.full)))
+        self.assertEqual(rows[1][0], "seq_01")
+
+    def test_csv_with_header(self):
+        text = "name,sequence\n" + "".join(f"{n},{s}\n" for n, s in zip(self.names, self.full))
+        self.check(ofp.parse_file("list.csv", text.encode()), self.names)
+
+    def test_tsv_sequence_only(self):
+        text = "Sequence\n" + "\n".join(s.lower() for s in self.full)
+        self.check(ofp.parse_file("list.tsv", text.encode()))
+
+    def test_fasta_multiline(self):
+        text = "".join(f">{n} desc\n{s[:40]}\n{s[40:]}\n" for n, s in zip(self.names, self.full))
+        self.check(ofp.parse_file("list.fasta", text.encode()), [f"{n} desc" for n in self.names])
+
+    def test_txt_plain(self):
+        self.check(ofp.parse_file("list.txt", "\n".join(self.full).encode()))
+
+    def test_xlsx_plain_list(self):
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.append(["ID", "DNA"])
+        for n, s in zip(self.names, self.full):
+            ws.append([n, s])
+        buf = io.BytesIO()
+        wb.save(buf)
+        self.check(ofp.parse_file("list.xlsx", buf.getvalue()), self.names)
+
+    def test_form_structure_preserved(self):
+        result = ofp.parse_file("list.txt", "\n".join(self.full).encode())
+        out = next(v for k, v in result["files"].items() if k.endswith(".xlsx"))
+        with zipfile.ZipFile(io.BytesIO(TEMPLATE)) as a, zipfile.ZipFile(io.BytesIO(out)) as b:
+            self.assertEqual(a.namelist(), b.namelist())
+            paths = ofp._sheet_paths(a)
+            changed = {paths[ofp.ORDER_SHEET], paths[ofp.SEQUENCE_SHEET], "xl/workbook.xml"}
+            for name in a.namelist():
+                if name not in changed:
+                    self.assertEqual(a.read(name), b.read(name), name)
+            order = b.read(paths[ofp.ORDER_SHEET]).decode()
+            self.assertIn("<dataValidations", order)
+            self.assertIn('fullCalcOnLoad="1"', b.read("xl/workbook.xml").decode())
+
+    def test_rejects_aa_form(self):
+        blob = form_with(self.names, self.full)
+        with zipfile.ZipFile(io.BytesIO(blob)) as zf:
+            order_path = ofp._sheet_paths(zf)[ofp.ORDER_SHEET]
+        aa = ofp.write_mgf_form(blob, {}, "", "")
+        with zipfile.ZipFile(io.BytesIO(aa)) as zf:
+            xml = ofp._rewrite_rows(zf.read(order_path).decode(), {10: {"D": "AA"}})
+        out = io.BytesIO()
+        with zipfile.ZipFile(io.BytesIO(aa)) as src, zipfile.ZipFile(out, "w") as dst:
+            for info in src.infolist():
+                dst.writestr(info, xml if info.filename == order_path else src.read(info))
+        with self.assertRaisesRegex(ofp.ParseError, "AA"):
+            ofp.parse_file("aa.xlsx", out.getvalue())
+
+    def test_rejects_single_and_non_dna(self):
+        with self.assertRaises(ofp.ParseError):
+            ofp.parse_file("one.txt", self.full[0].encode())
+        with self.assertRaises(ofp.ParseError):
+            ofp.parse_file("none.txt", b"hello\nworld\n")
+        with self.assertRaisesRegex(ofp.ParseError, "entirely flank"):
+            ofp.find_flanks([self.full[0], self.full[0]])
+        with self.assertRaises(ofp.ParseError):
+            ofp.parse_file("x.docx", b"")
+
+    def test_short_flank_warning(self):
+        seqs = ["ACGTACGT" + s + "TTGCA" for s in self.inserts]
+        result = ofp.parse_file("short.txt", "\n".join(seqs).encode())
+        self.assertEqual(len([w for w in result["warnings"] if "20+" in w]), 2)
+
+    def test_notebook_embeds_current_module(self):
+        import json
+        nb = json.loads((ROOT / "Oligo_Flank_Parser.ipynb").read_text())
+        code = "".join(nb["cells"][1]["source"])
+        self.assertIn((ROOT / "oligo_flank_parser.py").read_text(), code)
+        self.assertEqual(nb["metadata"]["sw_tools"]["version"], ofp.VERSION)
+
+
+class PrivateFixtureTests(unittest.TestCase):
+    """Customer workbooks are not in GitHub; these skip (not pass) when absent."""
+
+    def test_private_fixtures(self):
+        import hashlib
+        import json
+        import os
+        folder = os.environ.get("OFP_PRIVATE_FIXTURES")
+        catalog = json.loads((Path(__file__).with_name("private_fixtures.json")).read_text())
+        if not folder:
+            self.skipTest("OFP_PRIVATE_FIXTURES not set; private fixtures NOT tested")
+        for fixture in catalog["fixtures"]:
+            path = Path(folder) / fixture["file"]
+            with self.subTest(fixture=fixture["file"]):
+                if not path.exists():
+                    self.fail(f"Missing private fixture {path}")
+                blob = path.read_bytes()
+                self.assertEqual(hashlib.sha256(blob).hexdigest(), fixture["sha256"])
+                result = ofp.parse_file(path.name, blob)
+                for key, value in fixture["expect"].items():
+                    self.assertEqual(result[key], value, key)
+
+
+if __name__ == "__main__":
+    unittest.main()

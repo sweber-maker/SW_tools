@@ -13,3 +13,9 @@
 The small notebook loads its versioned converter package from GitHub after you start it. Downloads retain the original filename and converter version. A v4.2 workbook with more than two constructs downloads the genes template only; amino-acid constructs are written to a codon-optimization input you run through your optimizer before resubmitting.
 
 Developer instructions, conversion rules, test results and older versions are under [unified_converter](unified_converter/README.md). Raw customer workbooks and DNA outputs stay outside GitHub.
+
+## Oligo flank parser
+
+**Version 1.01.** Trims the shared 5′/3′ flanks from an MGF submission form or a plain sequence list (.csv/.xlsx/FASTA/.txt). It outputs the parsed MGF form and a Name / 5′ Flank / Sequence / 3′ Flank CSV.
+
+[**Open the flank parser in Google Colab**](https://colab.research.google.com/github/sweber-maker/SW_tools/blob/main/oligo_flank_parser/Oligo_Flank_Parser.ipynb). Click ▶ once, then drop files. Details: [oligo_flank_parser](oligo_flank_parser/README.md).

@@ -1,0 +1,17 @@
+{
+  "note": "Customer example workbooks stay outside GitHub. Point OFP_PRIVATE_FIXTURES at a folder holding them; missing files are reported as skipped, never as passed.",
+  "fixtures": [
+    {
+      "file": "MGF_SubmissionForm_example.xlsx",
+      "sha256": "9b31308ecc8c049cb2d103179e111d099fb82f77ab8540fab36dc0f6fe2ecf6d",
+      "expect": {
+        "mode": "MGF form",
+        "count": 10,
+        "five_prime": "GAGGTCCAGCTCGTCGAGTCCGGTGG",
+        "three_prime": "GGTCACTGTGTCTAGT",
+        "min_length": 300,
+        "max_length": 342
+      }
+    }
+  ]
+}

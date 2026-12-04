@@ -172,23 +172,27 @@ class FlankTests(unittest.TestCase):
     def test_chunked_upload_reassembles(self):
         import base64
         blob = form_with(self.names, self.full)
-        encoded = base64.b64encode(blob).decode("ascii")
-        chunks = [encoded[i:i + 7000] for i in range(0, len(encoded), 7000)]
-        self.assertGreater(len(chunks), 1)
+        # Each chunk is base64 of an independent raw byte slice (as the page sends them).
+        raw_chunks = [blob[i:i + 5000] for i in range(0, len(blob), 5000)]
+        self.assertGreater(len(raw_chunks), 1)
         uploader = ofp.Upload(lambda: TEMPLATE)
         result = None
-        for i, chunk in enumerate(chunks):
-            is_last = i == len(chunks) - 1
-            result = uploader.receive_json("up1", "Customer_MGF.xlsx", i, len(chunks), chunk, is_last)
+        for i, raw in enumerate(raw_chunks):
+            is_last = i == len(raw_chunks) - 1
+            result = uploader.receive_json("up1", "Customer_MGF.xlsx", i, len(raw_chunks),
+                                           base64.b64encode(raw).decode("ascii"), is_last)
             self.assertNotIn("error", result)
             if not is_last:
                 self.assertEqual(result["ack"], i)
+        self.assertTrue(result["ready"])
         self.assertTrue(result["name"].endswith("_parsed_v" + ofp.VERSION + ".zip"))
-        payload = base64.b64decode(result["data"])
-        with zipfile.ZipFile(io.BytesIO(payload)) as zf:
+        zip_name, data = uploader.pop_result("up1")
+        self.assertEqual(zip_name, result["name"])
+        with zipfile.ZipFile(io.BytesIO(data)) as zf:
             self.assertEqual(sorted(zf.namelist()),
-                             sorted(["Customer_MGF" + "_parsed_v" + ofp.VERSION + ext for ext in (".xlsx", ".csv")]))
-        self.assertFalse(uploader._parts)  # buffers released after completion
+                             sorted(["Customer_MGF_parsed_v" + ofp.VERSION + ext for ext in (".xlsx", ".csv")]))
+        self.assertFalse(uploader._parts)      # input buffers released
+        self.assertFalse(uploader._results)    # result released on pop
 
     def test_chunked_upload_reports_errors(self):
         import base64
@@ -203,9 +207,11 @@ class FlankTests(unittest.TestCase):
         nb = json.loads((ROOT / "Oligo_Flank_Parser.ipynb").read_text())
         code = "".join(nb["cells"][1]["source"])
         self.assertIn("receive_json", code)
-        self.assertIn(".upload", code)
+        self.assertIn("pop_result", code)
+        self.assertIn("_colab_files.download", code)  # result delivered by the kernel, not the frame
         html = (ROOT / "upload.html").read_text()
-        self.assertIn("payload.slice", html)
+        self.assertIn("file.slice", html)      # upload read in slices
+        self.assertNotIn("result.data", html)  # big result bytes never enter the frame
 
     def test_notebook_embeds_current_module(self):
         import json

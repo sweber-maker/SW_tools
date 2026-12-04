@@ -19,6 +19,6 @@ test_xlsx_plain_list (test_oligo_flank_parser.FlankTests.test_xlsx_plain_list) .
 test_private_fixtures (test_oligo_flank_parser.PrivateFixtureTests.test_private_fixtures) ... ok
 
 ----------------------------------------------------------------------
-Ran 19 tests in 12.735s
+Ran 19 tests in 12.327s
 
 OK

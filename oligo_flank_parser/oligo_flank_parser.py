@@ -22,7 +22,7 @@ import re
 import zipfile
 from pathlib import Path
 
-VERSION = "1.03"
+VERSION = "1.04"
 SUFFIX = "_parsed_v" + VERSION
 ORDER_SHEET = "Order design and details"
 SEQUENCE_SHEET = "Sequence Input"
@@ -514,32 +514,41 @@ def summary(result):
 
 
 class Upload:
-    """Reassemble a file streamed from the Colab front-end in base64 chunks.
+    """Assemble a file streamed from the Colab front-end and hold its parsed result.
 
-    A 400k-row workbook is ~40 MB of base64. Colab's browser<->kernel channel stalls
-    on a single argument that large, so the page sends many small chunks in order and
-    only the final chunk triggers the parse. Chunks are keyed by upload id, and the
-    front-end uploads one file at a time, so parts always arrive in sequence.
+    Colab's output frame is memory-limited: holding a whole 400k-row workbook (~40 MB of
+    base64) or its ZIP there crashes the frame. So the page reads the file in small raw
+    slices, each base64-encoded on its own; this class decodes each slice straight into a
+    byte buffer and parses once the last arrives. The result stays on the kernel, where
+    the notebook writes it out and hands it to the browser with Colab's own downloader,
+    so the big bytes never pass back through the frame. Keyed by upload id; the front-end
+    sends one file at a time, so slices arrive in order.
     """
 
     def __init__(self, template_loader=None):
-        self._parts = {}
+        self._parts = {}      # upload_id -> bytearray of the file so far
+        self._results = {}    # upload_id -> (zip_name, zip_bytes)
         self._template_loader = template_loader
 
     def receive(self, upload_id, name, index, total, chunk, is_last):
-        parts = self._parts.setdefault(upload_id, [])
-        parts.append(chunk)
+        buf = self._parts.setdefault(upload_id, bytearray())
+        if chunk:
+            buf += base64.b64decode(chunk, validate=True)
         if not is_last:
-            return {"ack": index, "received": len(parts)}
+            return {"ack": index, "bytes": len(buf)}
         self._parts.pop(upload_id, None)
-        blob = base64.b64decode("".join(parts), validate=True)
-        result = parse_file(name, blob, self._template_loader)
+        result = parse_file(name, bytes(buf), self._template_loader)
         zip_name, data = bundle(result)
-        return {"name": zip_name, "data": base64.b64encode(data).decode("ascii"),
+        self._results[upload_id] = (zip_name, data)
+        return {"ready": True, "name": zip_name, "bytes": len(data),
                 "message": summary(result) + "\nZIP: " + ", ".join(result["files"])}
 
+    def pop_result(self, upload_id):
+        """Return (zip_name, zip_bytes) for the just-parsed upload and release it."""
+        return self._results.pop(upload_id)
+
     def receive_json(self, upload_id, name, index, total, chunk, is_last):
-        """Same as receive() but turns errors into a message the page can show."""
+        """receive(), with any error turned into a message the page can show."""
         try:
             return self.receive(upload_id, name, index, total, chunk, is_last)
         except ParseError as exc:

@@ -1,15 +1,15 @@
-<div id="__HOST_ID__" style="font-family:Arial,sans-serif;max-width:680px;color:#243342">
-  <h2 style="margin-bottom:6px">Oligo flank parser</h2>
-  <p style="margin-top:0">Version __VERSION__ · MGF submission form or plain sequence list</p>
+<div id="__HOST_ID__" style="font-family:Arial,Helvetica,sans-serif;max-width:680px;color:inherit">
+  <h2 style="margin-bottom:6px;color:inherit">Oligo flank parser</h2>
+  <p style="margin-top:0;opacity:0.75">Version __VERSION__ · MGF submission form or plain sequence list</p>
   <div class="dropzone" tabindex="0" role="button" aria-label="Choose or drop sequence files"
-       style="border:2px dashed #7594bc;border-radius:12px;padding:32px;text-align:center;background:#f5f8fc;cursor:pointer">
+       style="border:2px dashed #6b8cc7;border-radius:12px;padding:32px;text-align:center;background:rgba(107,140,199,0.12);cursor:pointer;color:inherit">
     <strong>Drop files here</strong>
-    <p style="margin:12px">or</p>
-    <button type="button" style="padding:10px 24px;border:0;border-radius:6px;background:#2563eb;color:white;cursor:pointer">Choose files</button>
+    <p style="margin:12px;opacity:0.85">or</p>
+    <button type="button" style="padding:10px 24px;border:0;border-radius:6px;background:#2563eb;color:#ffffff;cursor:pointer;font-size:14px">Choose files</button>
     <input type="file" accept="__ACCEPT__" multiple hidden>
-    <p style="font-size:13px;margin-bottom:0">MGF form .xlsx, or a sequence list in .csv / .xlsx / FASTA / .txt · one or many files · parsing starts automatically</p>
+    <p style="font-size:13px;margin-bottom:0;opacity:0.75">MGF form .xlsx, or a sequence list in .csv / .xlsx / FASTA / .txt · one or many files · parsing starts automatically</p>
   </div>
-  <div class="results" aria-live="polite"></div>
+  <div class="results" aria-live="polite" style="color:inherit"></div>
 </div>
 <script>
 (() => {
@@ -17,57 +17,50 @@
  const zone=host.querySelector('.dropzone'), input=host.querySelector('input');
  const button=zone.querySelector('button'), results=host.querySelector('.results');
  const allowed=new RegExp('(' + '__ACCEPT__'.split(',').map(e=>e.replace('.','\\.')).join('|') + ')$','i');
+ // Raw bytes per slice. The file is read one small slice at a time so the memory-limited
+ // Colab output frame never holds the whole upload; each slice is base64-encoded on its own.
+ const SLICE=1500000;
  let busy=false;
- // Base64 characters per chunk. A single multi-MB argument stalls Colab's browser<->kernel
- // channel, so the file is streamed in pieces this size and reassembled on the kernel.
- const CHUNK=2000000;
- const read=file=>new Promise((resolve,reject)=>{
+ const readSlice=blob=>new Promise((resolve,reject)=>{
    const reader=new FileReader();
    reader.onload=()=>resolve(reader.result.split(',')[1] || '');
    reader.onerror=()=>reject(new Error('Could not read this file. Please try again.'));
-   reader.readAsDataURL(file);
+   reader.readAsDataURL(blob);
  });
+ const invoke=(cb,args)=>google.colab.kernel.invokeFunction(cb,args,{}).then(r=>r.data['application/json']);
  async function sendFile(file,status){
-   const payload=await read(file);
    const uploadId=((self.crypto&&crypto.randomUUID&&crypto.randomUUID())||String(Math.random())).replace(/\W/g,'');
-   const total=Math.max(1,Math.ceil(payload.length/CHUNK));
-   let result=null;
+   const total=Math.max(1,Math.ceil(file.size/SLICE));
+   let meta=null;
    for(let i=0;i<total;i++){
      const isLast=i===total-1;
+     const chunk=await readSlice(file.slice(i*SLICE,(i+1)*SLICE));
      status.textContent=isLast?'Uploaded. Parsing on the server (large forms take ~30–60s)…'
                                :('Uploading '+Math.round(((i+1)/total)*100)+'%…');
-     const response=await google.colab.kernel.invokeFunction(
-       '__CALLBACK__',[uploadId,file.name,i,total,payload.slice(i*CHUNK,(i+1)*CHUNK),isLast],{});
-     result=response.data['application/json'];
-     if(result&&result.error) throw new Error(result.error);
+     const r=await invoke('__CALLBACK_UPLOAD__',[uploadId,file.name,i,total,chunk,isLast]);
+     if(r&&r.error) throw new Error(r.error);
+     if(isLast) meta=r;
    }
-   return result;
+   return meta;
  }
  async function processFiles(selected){
    if(busy || !selected.length) return;
    busy=true; button.disabled=true; input.disabled=true;
-   for(const old of results.querySelectorAll('[data-url]')) URL.revokeObjectURL(old.dataset.url);
    results.replaceChildren();
    try{
      for(const file of Array.from(selected)){
        const row=document.createElement('div'); row.style.margin='18px 0';
-       const title=document.createElement('strong'); title.textContent=file.name;
-       const status=document.createElement('pre'); status.style.cssText='white-space:pre-wrap;font-size:13px;margin:6px 0';
+       const title=document.createElement('strong'); title.textContent=file.name; title.style.color='inherit';
+       const status=document.createElement('pre');
+       status.style.cssText='white-space:pre-wrap;font-size:13px;margin:6px 0;color:inherit';
        status.textContent='Reading…';
        row.append(title,status); results.append(row);
        try{
          if(!allowed.test(file.name)) throw new Error('Unsupported file type. Use .xlsx, .csv, .tsv, .txt or FASTA.');
-         const result=await sendFile(file,status);
-         if(!result||!result.data) throw new Error('No output was returned. Please try again.');
-         const bytes=Uint8Array.from(atob(result.data),c=>c.charCodeAt(0));
-         const url=URL.createObjectURL(new Blob([bytes],{type:'application/zip'}));
-         const link=document.createElement('a'); link.href=url; link.download=result.name; link.dataset.url=url;
-         link.textContent='Download '+result.name;
-         link.style.cssText='display:inline-block;padding:10px 20px;background:#18794e;color:white;border-radius:6px;text-decoration:none';
-         status.textContent=result.message;
-         row.append(link);
-         link.click();
-       }catch(error){status.textContent='Could not parse: '+error.message; status.style.color='#b42318';}
+         const meta=await sendFile(file,status);
+         if(!meta||!meta.ready) throw new Error('No output was returned. Please try again.');
+         status.textContent=meta.message+'\n\nYour download should start automatically; if not, the ZIP is in the Colab Files panel (folder icon on the left) under /content.';
+       }catch(error){status.textContent='Could not parse: '+error.message; status.style.color='#e5484d';}
      }
    }finally{
      busy=false; button.disabled=false; input.disabled=false; input.value='';
@@ -79,7 +72,7 @@
  for(const name of ['dragenter','dragover','dragleave','drop']){
    zone.addEventListener(name,event=>{
      event.preventDefault();event.stopPropagation();
-     zone.style.borderColor=(name==='dragenter'||name==='dragover')?'#2563eb':'#7594bc';
+     zone.style.borderColor=(name==='dragenter'||name==='dragover')?'#2563eb':'#6b8cc7';
    });
  }
  zone.addEventListener('drop',event=>{if(!busy)processFiles(event.dataTransfer.files);});

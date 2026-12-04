@@ -1,5 +1,9 @@
 # Oligo flank parser changelog
 
+## 1.04 — 2026-12-04
+- Fixed the Colab output frame crashing (grey "sad face") on large files, and made the UI dark-mode friendly. The widget no longer holds the whole upload or the result in the memory-limited output frame: the file is read in small raw slices and sent chunked, and the parsed ZIP is written on the kernel and delivered with Colab's own downloader (saved to /content) instead of being passed back through the frame. Verified in a browser that a 5 MB file reassembles byte-for-byte.
+- All text now inherits the notebook's theme color so it is legible in Colab dark mode; panels are translucent and only buttons/links are white-on-color.
+
 ## 1.03 — 2026-12-04
 - Fixed large uploads hanging at "Parsing…" in Colab. The file was sent to the kernel as one argument; Colab's browser-to-kernel channel stalls on a ~40 MB payload (a 400,000-row form), so the compute never started. The page now streams the file in ~2 MB chunks, shows upload progress, and parses once all chunks arrive. Verified in a browser: a 5 MB file splits into 4 ordered chunks and reassembles losslessly.
 

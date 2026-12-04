@@ -55,9 +55,27 @@ def _template():
 
 
 _uploader = ofp.Upload(_template)
+
+
+def _on_upload(*args):
+    out = _uploader.receive_json(*args)
+    if out.get("ready"):  # last chunk parsed: write the ZIP and let Colab serve it
+        try:
+            zip_name, data = _uploader.pop_result(args[0])
+            path = "/content/" + zip_name
+            with open(path, "wb") as handle:
+                handle.write(data)
+            from google.colab import files as _colab_files
+            _colab_files.download(path)
+        except Exception as exc:
+            out = {{"error": "Parsed OK, but the automatic download failed (" + str(exc)
+                    + "). The ZIP is in the Colab Files panel under /content."}}
+    return JSON(out)
+
+
 _host = "flank_" + uuid.uuid4().hex
-output.register_callback(_host + ".upload", lambda *args: JSON(_uploader.receive_json(*args)))
-display(HTML(UPLOAD_HTML.replace("__HOST_ID__", _host).replace("__CALLBACK__", _host + ".upload")
+output.register_callback(_host + ".upload", lambda *args: _on_upload(*args))
+display(HTML(UPLOAD_HTML.replace("__HOST_ID__", _host).replace("__CALLBACK_UPLOAD__", _host + ".upload")
              .replace("__VERSION__", ofp.VERSION).replace("__ACCEPT__", "{accept}")))
 '''
     nb = {

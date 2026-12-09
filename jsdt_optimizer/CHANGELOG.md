@@ -1,5 +1,37 @@
 # JSDT Optimizer — Changelog
 
+## 2.21
+
+Consolidated the codon-selection strategy into a single mutually-exclusive dropdown and
+wired up always-on CAI reporting. No change to the optimization math; the engine still
+reads the same four booleans, so direct callers and existing settings files are unaffected.
+
+### Changed
+- **One `Codon selection mode` dropdown** replaces the four separate run-cell checkboxes
+  `CAI`, `scramble_mode`, `res_only`, `max_hamming_distance_mode`. Those could previously be
+  ticked in contradictory combinations (e.g. CAI **and** Scramble, which are antithetical) and
+  were silently resolved by implicit precedence in the engine. Options: **Standard (match
+  usage)** (default), **Max CAI**, **Scramble**, **RE-only**, **Max Hamming (needs >1
+  duplicate)**. The dropdown is translated one-hot into the existing `worker.py` booleans in
+  the run cell, so exactly one strategy is ever active and the engine/tests are untouched.
+- `num_optimizations` relabeled as the number of **duplicate optimizations**; selecting
+  **Max Hamming** with only one duplicate prints a note and behaves like Standard.
+
+### Added
+- **Always-on CAI reporting (every mode).** The Sharp–Li codon adaptation index of each
+  optimized ORF vs the host table is now emitted as a per-row **`CAI`** column in the Results
+  sheet and as **Mean / Min / Max CAI (optimized)** on the Summary sheet. Previously
+  `codon_adaptation_index()` existed but was never called, so no CAI was ever reported. It is
+  computed from the final post-repair ORF (one `log` per codon — negligible even on the
+  2,000-sequence order forms) and is never gated behind a toggle. Scramble correctly shows a
+  low CAI; Max CAI shows ~1.0.
+
+### Validated
+- 2 new offline tests (37 total): CAI column + summary aggregate present in Standard, Max CAI
+  and Scramble runs; and, with complexity constraints relaxed, Max CAI scores ~1.0 and above
+  Scramble on the reported CAI. Measured means on a 3-sequence antibody-V fixture:
+  Max CAI ≈ 0.998, Standard ≈ 0.79, Scramble ≈ 0.65.
+
 ## 2.20
 
 Added optional **parent-ORF matching**: codon-optimize a variant so its DNA matches a

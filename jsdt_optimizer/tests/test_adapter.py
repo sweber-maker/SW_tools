@@ -406,3 +406,70 @@ def test_end_to_end_parent_match_columns(tmp_path):
     assert float(by["clone1"][iId]) > 0 and int(by["clone1"][iIns]) == 2
     assert by["clone2"][iId] in (None, "")   # no parent -> blank
     assert summary["Successful"] == 2 and summary["Failed"] == 0
+
+
+# --------------------------------------------------------------------------- #
+# Achieved-CAI reporting (v2.21): always emitted, in every codon-selection mode.
+# --------------------------------------------------------------------------- #
+def _run_with(input_path, tmp, stem, **overrides):
+    """Like _run but with an overridable settings dict, for per-mode runs."""
+    import json
+    from openpyxl import load_workbook
+    cfg = {
+        "res_only": False, "CAI": False, "his_tag": False, "rare_codon_threshold": 0.1,
+        "rare_codon_policy": "fallback_to_best", "set_gc_window": 50, "global_gc_min": 25,
+        "global_gc_max": 64, "local_gc_min": 35, "local_gc_max": 68, "repeat_length": 10,
+        "complexities": "", "max_repair_rounds": 100, "num_optimizations": 1,
+        "max_hamming_distance_mode": False, "scramble_mode": False, "random_seed": 7,
+        "force_complexity": False, "export_parquet": False, "max_workers": 1,
+    }
+    cfg.update(overrides)
+    sp = tmp / f"settings_{stem}.json"; sp.write_text(json.dumps(cfg))
+    out = tmp / f"out_{stem}"; out.mkdir(exist_ok=True)
+    st = tmp / f"status_{stem}.json"
+    r = subprocess.run(
+        [sys.executable, "-I", str(WORKER), "--input", str(input_path), "--out", str(out),
+         "--status", str(st), "--settings", str(sp), "--output-stem", stem],
+        capture_output=True, text=True,
+    )
+    assert r.returncode == 0, r.stderr[-2000:]
+    wb = load_workbook(out / f"{stem}_optimized.xlsx")
+    summary = {row[0]: row[1] for row in wb["Summary"].iter_rows(values_only=True) if row[0]}
+    rows = list(wb["Results"].iter_rows(values_only=True))
+    return summary, rows[0], rows[1:], out
+
+
+def _cai_input(tmp):
+    aas = ["EVQLVESGGGLVQPGGSLRLSCAASGFTFSSYAMSWVRQAPGKGLEWVS",
+           "DIQMTQSPSSLSASVGDRVTITCRASQSISSYLNWYQQKPGKAPKLLIY",
+           "QVQLQESGPGLVKPSETLSLTCTVSGGSISSYYWSWIRQPPGKGLEWIG"]
+    p = tmp / "cai_in.csv"
+    with open(p, "w", newline="") as f:
+        wri = csv.writer(f)
+        wri.writerow(["Name", "Sequence (AA or DNA)", "Organism of Expression"])
+        for idx, aa in enumerate(aas):
+            wri.writerow([f"seq{idx}", aa, "Human"])
+    return p
+
+
+def test_cai_reported_in_every_mode(tmp_path):
+    """The CAI column and the summary aggregate appear for Standard, Max CAI and Scramble alike."""
+    p = _cai_input(tmp_path)
+    for mode_kwargs, tag in [({}, "std"), ({"CAI": True}, "cai"), ({"scramble_mode": True}, "scr")]:
+        summary, hdr, rows, _out = _run_with(p, tmp_path, tag, **mode_kwargs)
+        assert "CAI" in hdr, f"CAI column missing in {tag} mode"
+        iC = hdr.index("CAI")
+        vals = [float(r[iC]) for r in rows]
+        assert len(vals) == 3 and all(0.0 < v <= 1.0 for v in vals), (tag, vals)
+        for k in ("Mean CAI (optimized)", "Min CAI (optimized)", "Max CAI (optimized)"):
+            assert isinstance(summary[k], (int, float)), (tag, k, summary[k])
+
+
+def test_max_cai_mode_beats_scramble_on_reported_cai(tmp_path):
+    """Reported CAI is meaningful: with constraints relaxed, Max CAI ~1.0 and tops Scramble."""
+    p = _cai_input(tmp_path)
+    loose = dict(global_gc_min=0, global_gc_max=100, local_gc_min=0, local_gc_max=100, repeat_length=0)
+    s_cai, _h1, _r1, _o1 = _run_with(p, tmp_path, "cai2", CAI=True, **loose)
+    s_scr, _h2, _r2, _o2 = _run_with(p, tmp_path, "scr2", scramble_mode=True, **loose)
+    assert s_cai["Mean CAI (optimized)"] > s_scr["Mean CAI (optimized)"]
+    assert s_cai["Mean CAI (optimized)"] >= 0.99  # best-codon with no complexity repair is near-maximal

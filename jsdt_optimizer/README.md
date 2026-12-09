@@ -1,12 +1,48 @@
-# JSDT Optimizer — v2.20
+# JSDT Optimizer — v2.21
 
 Fast codon optimization / reverse-translation tool. `worker.py` is the engine; the
-Colab notebook (`JSDT_Optimizer_Colab_v2.20.ipynb`) is a thin loader that embeds the
+Colab notebook (`JSDT_Optimizer_Colab_v2.21.ipynb`) is a thin loader that embeds the
 engine as a gzip+base64 blob plus the Colab run cell.
 
 > The engine source lives only here (and historically as a Drive Colab notebook). Keep
 > raw customer workbooks, sequences and converted outputs **out of GitHub** (see the
 > repo `AGENTS.md`). The tests use synthetic fixtures only.
+
+## What v2.21 adds — one codon-selection mode + always-on CAI
+
+### Codon selection mode (single dropdown)
+
+The codon-selection strategy was previously **four independent checkboxes** (`CAI`,
+`scramble_mode`, `res_only`, `max_hamming_distance_mode`) that could be ticked in
+contradictory combinations (e.g. CAI **and** Scramble, which are antithetical) and were
+then silently resolved by implicit precedence inside the engine. They are now one
+mutually-exclusive **Codon selection mode** dropdown in the run cell:
+
+| Mode | What it does | When to use it |
+|------|--------------|----------------|
+| **Standard (match usage)** *(default)* | Samples synonymous codons weighted by the host's Kazusa usage. Multiple duplicates give different valid designs. | The normal choice — natural-looking, usage-realistic sequences. |
+| **Max CAI** | Always takes the highest-usage allowed codon (`use_best_codon`), maximizing the codon adaptation index. | When you want the single most "adapted" sequence per protein. |
+| **Scramble** | Uniform-random synonymous codons, **rare codons allowed** — maximum codon diversity, ignores usage. | Diversity / de-biasing; deliberately *low* CAI. Antithetical to Max CAI. |
+| **RE-only** | Keeps the **input DNA codons** and only changes codons that sit inside a restriction-site / motif / GC violation. DNA input only. | Touch an existing construct as little as possible. A `Parent DNA ORF`, if given, takes priority over this. |
+| **Max Hamming** | Spreads a **set of duplicate optimizations** as far apart as possible in codon space. | Needs **Number of duplicate optimizations > 1**; building a maximally-diverse variant set. |
+
+The dropdown is translated one-hot into the engine's existing four booleans in the run
+cell, so `worker.py` and every direct caller are unchanged — the modes simply can no
+longer be combined incoherently. "Max Hamming" with only one duplicate prints a note and
+behaves like Standard.
+
+### Always-on CAI reporting
+
+Every run now reports the **Sharp–Li codon adaptation index (CAI)** of each optimized ORF
+against the host table, **in all modes** (it had not actually been emitted anywhere before):
+
+- a per-row **`CAI`** column in the Results sheet (0–1; 1.0 = the most-frequent codon everywhere);
+- **Mean / Min / Max CAI (optimized)** on the Summary sheet.
+
+It is computed from the final, post-repair ORF, so it reflects what was actually shipped —
+high under Max CAI (~1.0), moderate under Standard, and intentionally low under Scramble, which
+is the useful confirmation that Scramble did its job. The cost is one `log` per codon, so it is
+negligible even on the 2,000-sequence order forms and is never gated behind a toggle.
 
 ## What v2.20 adds — parent-ORF matching
 

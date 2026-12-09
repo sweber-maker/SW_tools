@@ -5,7 +5,7 @@ input_worksheet = ""  # optional exact XLSX worksheet name; blank = auto-select
 
 
 import re, io, os, math, random, itertools, time, zipfile
-JSDT_VERSION = "2.20"  # keep in sync with build_notebook.py / CHANGELOG
+JSDT_VERSION = "2.21"  # keep in sync with build_notebook.py / CHANGELOG
 
 from collections import defaultdict, Counter
 import pandas as pd
@@ -945,6 +945,12 @@ def optimize_one_sequence(input_seq, prefix="", suffix="", taxid_or_table=None, 
             "deleted": seed_stats["deleted"],
         }
 
+    # Achieved CAI of the final (post-repair) ORF against the host table. Computed
+    # for every mode -- it is one log per codon, so the cost is negligible even on
+    # thousands of sequences -- so the summary/results always report it. In scramble
+    # mode a correspondingly low CAI is the expected, informative result.
+    cai_value = codon_adaptation_index(repaired, usage)
+
     return {
         "final_orf": repaired,
         "full_sequence": full,
@@ -958,6 +964,7 @@ def optimize_one_sequence(input_seq, prefix="", suffix="", taxid_or_table=None, 
         "rare_codons_used_percent": None,
         "method": method,
         "parent_match": parent_match,
+        "cai": cai_value,
     }
 
 
@@ -2228,7 +2235,7 @@ def _process_row(task):
                     msg = "Unresolved specified RE site" + ("s" if len(conflicts) != 1 else "")
                     if names:
                         msg += ": " + ", ".join(names[:5])
-                    records.append({"values": out_inputs + [display_host, "", "", "FAILURE", msg] + _ptail(),
+                    records.append({"values": out_inputs + [display_host, "", "", "", "FAILURE", msg] + _ptail(),
                                     "failed": True, "re_conflict": True})
                 else:
                     if "complexity_issues" in result:
@@ -2237,9 +2244,11 @@ def _process_row(task):
                         issues = complexity_diagnostics(result["full_sequence"], cfg)[1]
                     status = "PASS - COMPLEXITY EXCEPTION" if force_complexity and issues else "SUCCESS"
                     reason = "; ".join(issues) if status != "SUCCESS" else ""
-                    vals = out_inputs + [display_host, result["full_sequence"], result["final_orf"], status, reason] + _ptail(result.get("parent_match"))
+                    _cai = result.get("cai")
+                    _cai_cell = round(_cai, 3) if isinstance(_cai, (int, float)) else ""
+                    vals = out_inputs + [display_host, result["full_sequence"], result["final_orf"], _cai_cell, status, reason] + _ptail(result.get("parent_match"))
                     records.append({
-                        "values": vals, "failed": False,
+                        "values": vals, "failed": False, "cai": _cai,
                         "list_seq": result["full_sequence"], "oligo": len(result["full_sequence"]),
                         "complexity_exception": status != "SUCCESS",
                         "complexity_values": (vals + [reason]) if status != "SUCCESS" else None,
@@ -2248,7 +2257,7 @@ def _process_row(task):
                         "repair_changes": int(result.get("codon_changes_made_during_repair", 0) or 0),
                     })
             except Exception as e:
-                records.append({"values": out_inputs + ["", "", "", "FAILURE", brief_error(e)] + _ptail(), "failed": True})
+                records.append({"values": out_inputs + ["", "", "", "", "FAILURE", brief_error(e)] + _ptail(), "failed": True})
     except Exception as e:
         for opt_i in range(1, n_opts + 1):
             records.append({"values": out_inputs + ["", "", "", "FAILURE", brief_error(e)] + _ptail(), "failed": True})
@@ -2301,6 +2310,7 @@ def run_job(input_csv, out_dir, status_path, settings_path, output_stem):
     success = failed = 0
     min_oligo_length = None
     max_oligo_length = None
+    cai_values = []  # achieved CAI of every successful optimized ORF, for the summary
     start = time.time()
 
     # Resolve optional additional motifs once per job. In the notebook this value
@@ -2341,7 +2351,7 @@ def run_job(input_csv, out_dir, status_path, settings_path, output_stem):
         visible_labels = original_headers[:5] + original_headers[8:]
         visible_keys = visible_labels
     result_headers = visible_labels + [
-        "Kazusa Host Organism", "Optimized Sequence", "Optimized ORF",
+        "Kazusa Host Organism", "Optimized Sequence", "Optimized ORF", "CAI",
         "Success/Failure", "Reason for Failure",
     ]
     # Parent-ORF matching: only add the stat columns when the input actually has
@@ -2420,6 +2430,8 @@ def run_job(input_csv, out_dir, status_path, settings_path, output_stem):
         "Successful": 0, "Passed with complexity exceptions": 0, "Failed": 0, "Specified RE conflicts": 0,
         "Unresolved other avoid motifs": 0, "Sequences requiring RE repair": 0,
         "Total RE repair codon changes": 0,
+        # Filled in after the run from cai_values (always reported, every mode).
+        "Mean CAI (optimized)": "N/A", "Min CAI (optimized)": "N/A", "Max CAI (optimized)": "N/A",
     }
 
     wb_list = Workbook(write_only=True)
@@ -2480,6 +2492,9 @@ def run_job(input_csv, out_dir, status_path, settings_path, output_stem):
                 max_oligo_length = ol if max_oligo_length is None else max(max_oligo_length, ol)
                 success += 1
                 summary_metrics["Successful"] += 1
+                _c = rec.get("cai")
+                if isinstance(_c, (int, float)):
+                    cai_values.append(_c)
                 if rec["complexity_exception"]:
                     if ws_complexity is None:
                         ws_complexity = wb.create_sheet("Complexity Exceptions")
@@ -2533,6 +2548,10 @@ def run_job(input_csv, out_dir, status_path, settings_path, output_stem):
     summary_metrics["Minimum oligo length (bp)"] = min_oligo_length if min_oligo_length is not None else "N/A"
     summary_metrics["Maximum oligo length (bp)"] = max_oligo_length if max_oligo_length is not None else "N/A"
     summary_metrics["Oligo length variation (%)"] = (1 - min_oligo_length / max_oligo_length) if max_oligo_length else "N/A"
+    if cai_values:
+        summary_metrics["Mean CAI (optimized)"] = round(sum(cai_values) / len(cai_values), 3)
+        summary_metrics["Min CAI (optimized)"] = round(min(cai_values), 3)
+        summary_metrics["Max CAI (optimized)"] = round(max(cai_values), 3)
 
     # Write the run-level Summary sheet last. Write-only mode preserves low RAM.
     ws_summary.append(["JSDT Optimization Summary", "Value"])
@@ -2552,6 +2571,10 @@ def run_job(input_csv, out_dir, status_path, settings_path, output_stem):
         "Residual generic/user avoid motifs are summarized separately from specified RE conflicts."])
     ws_summary.append(["Results columns",
         "Original inputs + translated Kazusa host + optimized sequence + one success/failure column + failure reason."])
+    ws_summary.append(["CAI (optimized)",
+        "Sharp-Li codon adaptation index of each optimized ORF against the host table "
+        "(1.0 = the most-frequent codon everywhere). Reported per row and aggregated above "
+        "for every mode; Scramble intentionally yields a low CAI."])
     if has_parent:
         ws_summary.append(["Parent-ORF matching",
             "Rows with a 'Parent DNA ORF' are codon-matched to it (amino-acid aligned, so "

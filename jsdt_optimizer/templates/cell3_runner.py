@@ -1,15 +1,27 @@
 
 #@title Run Fast Full Optimization Module
 
-# Preserve original codons only when the input is DNA. Amino-acid inputs still
-# require codon assignment and therefore ignore this setting.
-# Preserve input DNA codons whenever possible
-res_only = False #@param {type:"boolean"}
+# Codon selection mode -- pick ONE strategy. These were formerly four separate
+# checkboxes (CAI, Scramble, RE-only, Max Hamming) that could be set in
+# contradictory combinations and were silently resolved by precedence in the
+# engine. A single dropdown makes them mutually exclusive by construction.
+#   Standard (match usage) : sample synonymous codons weighted by host Kazusa usage (default)
+#   Max CAI                : always take the highest-usage allowed codon (maximizes CAI)
+#   Scramble               : uniform-random synonymous codons, rare codons allowed --
+#                            maximum codon diversity, ignores usage (antithetical to Max CAI)
+#   RE-only                : keep the input DNA codons as-is; only change codons that sit
+#                            inside a restriction-site / motif / GC violation (DNA input only;
+#                            parent-ORF matching, if a Parent DNA ORF is given, takes priority)
+#   Max Hamming            : spread a SET of duplicate optimizations as far apart as possible
+#                            (needs Number of duplicate optimizations > 1)
+codon_mode = "Standard (match usage)" #@param ["Standard (match usage)", "Max CAI", "Scramble", "RE-only", "Max Hamming (needs >1 duplicate)"]
 
-# Prefer high-usage codons. This is the former "CAI" checkbox, renamed because
-# it selects codons by usage rather than running a separate CAI optimizer.
-# High CAI mode: strongly favor the highest-usage allowed codons
-CAI = False #@param {type:"boolean"}
+# One-hot translation to the engine's existing flags, so exactly one is ever set.
+# The engine (worker.py) is unchanged and still reads these four booleans.
+res_only = (codon_mode == "RE-only")
+CAI = (codon_mode == "Max CAI")
+scramble_mode = (codon_mode == "Scramble")
+max_hamming_distance_mode = (codon_mode == "Max Hamming (needs >1 duplicate)")
 
 # This avoids only the literal CATCATCAT DNA repeat. It does not remove an
 # amino-acid His tag and does not target all synonymous His-tag encodings.
@@ -43,10 +55,13 @@ max_repair_rounds = 100 #@param {type:"integer"}
 # Up to 20 extra optimization starts to repair GC, repeats and homopolymers. Off by default.
 force_complexity = False #@param {type:"boolean"}
 
-# Generate multiple independent synonymous optimizations per input sequence.
+# Number of duplicate optimizations (independent synonymous designs) generated per
+# input sequence. The "Max Hamming" codon mode spreads these duplicates as far apart
+# as possible, so it only does anything when this is > 1.
 num_optimizations = 1 #@param {type:"integer"}
-max_hamming_distance_mode = False #@param {type:"boolean"}
-scramble_mode = False #@param {type:"boolean"}
+if max_hamming_distance_mode and int(num_optimizations) <= 1:
+    print("NOTE: codon mode 'Max Hamming (needs >1 duplicate)' requires Number of "
+          "duplicate optimizations > 1. With 1 duplicate it behaves like Standard.")
 
 # -1 gives non-reproducible randomization. Any nonnegative integer is reproducible.
 random_seed = -1 #@param {type:"integer"}

@@ -1,0 +1,5 @@
+biopython
+python-codon-tables
+openpyxl
+pandas
+pyarrow

@@ -1,0 +1,34 @@
+test_private_fixtures (test_private_fixtures) ... ok
+test_chunked_upload_pairs_both_forms (test_chunked_upload_pairs_both_forms) ... ok
+test_chunked_upload_reports_errors (test_chunked_upload_reports_errors) ... ok
+test_classify_routes_each_form (test_classify_routes_each_form) ... ok
+test_clean_pair_passes_every_rule (test_clean_pair_passes_every_rule) ... ok
+test_instruction_row_is_not_a_variant (test_instruction_row_is_not_a_variant) ... ok
+test_m1_short_flanks (test_multibase_validator.ValidatorTests.test_m1_short_flanks) ... ok
+test_m2_wt_too_long (test_multibase_validator.ValidatorTests.test_m2_wt_too_long) ... ok
+test_m3_variant_too_long (test_multibase_validator.ValidatorTests.test_m3_variant_too_long) ... ok
+test_m4_context_not_in_final_sequence (test_multibase_validator.ValidatorTests.test_m4_context_not_in_final_sequence) ... ok
+test_m5_wt_not_in_orf (test_multibase_validator.ValidatorTests.test_m5_wt_not_in_orf) ... ok
+test_m6_too_many_rows_on_one_coordinate (test_multibase_validator.ValidatorTests.test_m6_too_many_rows_on_one_coordinate) ... ok
+test_m7_one_start_two_ends (test_multibase_validator.ValidatorTests.test_m7_one_start_two_ends) ... ok
+test_m8_passes_when_there_is_no_barcode (test_multibase_validator.ValidatorTests.test_m8_passes_when_there_is_no_barcode) ... ok
+test_m8_too_close_to_barcode (test_multibase_validator.ValidatorTests.test_m8_too_close_to_barcode) ... ok
+test_missing_final_sequence_is_reported (test_missing_final_sequence_is_reported) ... ok
+test_notebook_embeds_the_current_module (test_notebook_embeds_the_current_module) ... ok
+test_output_name_keeps_the_source_stem (test_output_name_keeps_the_source_stem) ... ok
+test_report_workbook_highlights_broken_cells (test_report_workbook_highlights_broken_cells) ... ok
+test_s1_checkbox_count_mismatch (test_multibase_validator.ValidatorTests.test_s1_checkbox_count_mismatch) ... ok
+test_s1_ticked_site_without_a_variant (test_multibase_validator.ValidatorTests.test_s1_ticked_site_without_a_variant) ... ok
+test_s2_barcode_row_count (test_multibase_validator.ValidatorTests.test_s2_barcode_row_count) ... ok
+test_s2_flanks_must_match_final_sequence (test_multibase_validator.ValidatorTests.test_s2_flanks_must_match_final_sequence) ... ok
+test_s2_is_skipped_when_barcodes_are_not_requested (test_multibase_validator.ValidatorTests.test_s2_is_skipped_when_barcodes_are_not_requested) ... ok
+test_summary_text_lists_broken_rules (test_summary_text_lists_broken_rules) ... ok
+
+----------------------------------------------------------------------
+Ran 25 tests in 16.784s
+
+OK
+
+Run on 2026-12-16 with MBV_PRIVATE_FIXTURES pointing at the customer
+workbooks catalogued in private_fixtures.json (SiteTx FBXO38 multibase + SSVL).
+Those workbooks are not in this repository.

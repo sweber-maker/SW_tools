@@ -14,6 +14,15 @@ The small notebook loads its versioned converter package from GitHub after you s
 
 Developer instructions, conversion rules, test results and older versions are under [unified_converter](unified_converter/README.md). Raw customer workbooks and DNA outputs stay outside GitHub.
 
+## Multibase / SSVL validator
+
+**Version 1.01.** Checks a multibase form against its SSVL submission form: flank and
+sequence lengths, the variant context in the final sequence to be delivered, coordinate
+limits, barcode clearance, and the SSVL checkbox / barcode tabs. It writes a Summary tab
+of broken rules and a Multibase tab with the offending cells highlighted.
+
+[**Open the validator in Google Colab**](https://colab.research.google.com/github/sweber-maker/SW_tools/blob/main/multibase_validator/Multibase_Validator.ipynb). Click ▶ once, then drop both forms. Details: [multibase_validator](multibase_validator/README.md).
+
 ## Oligo flank parser
 
 **Version 1.04.** Trims the shared 5′/3′ flanks from an MGF submission form or a plain sequence list (.csv/.xlsx/FASTA/.txt). It outputs the parsed MGF form and a Name / 5′ Flank / Sequence / 3′ Flank CSV.

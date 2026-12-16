@@ -1,8 +1,15 @@
-# Antibodies order format converter — version 2.09
+# Antibodies order format converter — version 2.10
 
 [Open START_HERE in Google Colab](https://colab.research.google.com/github/sweber-maker/SW_tools/blob/main/START_HERE.ipynb)
 
-Click ▶ once, then drag one or multiple XLSX/CSV files into the upload area or click **Choose files**. Each upload gets its own ZIP named `original upload_converted_v2.09.zip`; every generated file inside retains that source name and release version. The 3.5 KB launcher loads a checksum-verified runtime package after ▶, avoiding the huge embedded code line in older notebooks. See [the 2.04 launcher notes](LAUNCHER_V2_04.md). The release retains the 2.05 signal-field corrections described below.
+Click ▶ once, then drag one or multiple XLSX/CSV files into the upload area or click **Choose files**. Each upload gets its own ZIP named `original upload_converted_v2.10.zip`; every generated file inside retains that source name and release version. The 3.5 KB launcher loads a checksum-verified runtime package after ▶, avoiding the huge embedded code line in older notebooks. See [the 2.04 launcher notes](LAUNCHER_V2_04.md). The release retains the 2.05 signal-field corrections described below.
+
+## Vector names and Kozak / leader values in 2.10
+
+The `Empty Vector - ` menu label is removed from vector names on every route. Custom vector names,
+Kozak settings and Leader settings are no longer snapped to the nearest dropdown option: a template
+option is used only when it is the same value apart from punctuation and case, and anything else is
+written exactly as entered and flagged for review in the report. See [release details](RELEASE_V2_10.md).
 
 ## Genes template and codon-optimization input in 2.09
 

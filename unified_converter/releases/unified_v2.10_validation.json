@@ -1,0 +1,28 @@
+{
+  "version": "2.10",
+  "notebook_sha256": "c7575ff1e76da101cf69c53649f1b61782d9c76566ba4a107401861ed800c9e1",
+  "bundle_sha256": "fba5bce60577248c55d6403217eac00cc3468e03dcd362507069e8af97fc299c",
+  "checks": {
+    "vector_and_signal_tests": 13,
+    "genes_route_tests": 14,
+    "well_and_addon_tests": 14,
+    "first_record_tests": 8,
+    "signal_tests": 18,
+    "incomplete_design_tests": 6,
+    "launcher_tests": 10,
+    "intake_tests": 17,
+    "summit_reference_tests": 8
+  },
+  "passed": 108,
+  "failed": 0,
+  "notes": [
+    "The 2.09 genes-route and 2.08 well/add-on suites were additionally rerun against the 2.10 packaged engine and pass unchanged.",
+    "unified_converter/tests/test_unified.py targets the legacy 2.0 notebook and has 14 pre-existing failures unrelated to this release; it was not rerun as a 2.10 gate."
+  ],
+  "available_private_cases": [],
+  "limitations": [
+    "No private customer workbooks were available in this session, so no customer regression case was rerun for 2.10; missing fixtures are not counted as passing.",
+    "Vector names, Kozak settings, Leader settings, Kozak DNA and Leader DNA are substituted only on an exact or punctuation-insensitive match with a template option; every other value is carried through as entered and flagged for review in the report.",
+    "'Empty Vector - ' is removed from vector names on the v3.1, EC_upload and v4.2 routes (the genes route already did this in 2.09). A cell containing only that label is left untouched."
+  ]
+}

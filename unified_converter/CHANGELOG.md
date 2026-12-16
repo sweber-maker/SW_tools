@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.10
+
+- Strip the `Empty Vector - ` menu label from vector names on the v3.1, EC_upload and v4.2 routes (the genes route already did so); a cell holding only the label is left untouched.
+- Stop fuzzy-matching vector names to template dropdown options. A template option is used only on an exact or punctuation-insensitive match (e.g. `pTwist CMV hIgK-Kappa_TAG` -> the EC template's `pTwist CMV hIgK - Kappa_TAG`); every other vector name is written exactly as entered and reported as `custom vector retained verbatim; review`.
+- Stop fuzzy-matching Kozak and Leader values: the v3.1 Kozak Setting / Leader Setting fields and the v4.2 Kozak / leader sequence columns now follow the same exact-or-verbatim rule that Kozak/leader sequences already used since 2.05. Unmatched settings are reported as `custom Kozak/Leader setting retained verbatim; review`.
+- Conversion routing, wells, add-on mapping, the genes template and the codon-optimization input are unchanged from 2.09.
+- Validation: 108 synthetic/launcher/reference checks pass, including 13 new vector/Kozak/leader checks. No private customer fixtures were available this session and none are counted as passing.
+
 ## 2.09
 
 - Rename the tool to **Antibodies order format converter** (notebook title, Colab name and upload UI header); release version 2.09.

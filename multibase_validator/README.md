@@ -1,12 +1,12 @@
 # Multibase / SSVL validator
 
-**Version 1.04.** Checks a *multibase* form against its *SSVL* (site saturation variant
+**Version 1.05.** Checks a *multibase* form against its *SSVL* (site saturation variant
 library) submission form and writes an Excel report.
 
 [**Open in Google Colab**](https://colab.research.google.com/github/sweber-maker/SW_tools/blob/main/multibase_validator/Multibase_Validator.ipynb)
 — click ▶ once, then drop both forms (together or one after the other; each is
 recognised automatically). The report downloads as
-`<multibase filename stem>_validated_v1.04.xlsx`.
+`<multibase filename stem>_validated_v1.05.xlsx`.
 
 ## A whole Drive folder at once
 
@@ -17,8 +17,8 @@ whose file name ends the same way (`SiteTx_multibase_FBXO38.xlsx` with
 pair, and puts a ZIP back in the same Drive folder holding
 
 * a report per pair,
-* `<folder>_consolidated_v1.04.xlsx` — the whole tranche in one workbook (below),
-* `batch_summary_v1.04.csv` — the same roll-up as a plain CSV,
+* `<folder>_consolidated_v1.05.xlsx` — the whole tranche in one workbook (below),
+* `batch_summary_v1.05.csv` — the same roll-up as a plain CSV,
 * `unpaired_files.txt` — any file with no partner.
 
 Nothing silently goes missing. The cell says how many sets it paired before it starts,
@@ -35,22 +35,49 @@ without stopping the run.
 ## The consolidated workbook
 
 Point the same cell at a folder of **reports** from an earlier run and it consolidates
-those instead, without revalidating — useful when the forms have already been checked.
-Either way the consolidated workbook holds two tabs:
+those instead, without revalidating. Either way the consolidated workbook holds three
+tabs:
 
 * **All sets** — one row per pair: PASS/FAIL, which rules broke, the variant / coordinate
   pair / ticked box counts, how many rows are highlighted, a count per rule (M1 … S2,
   failures filled red), and the file names. Filters are on.
 * **Rule results** — every set's Summary rows stacked into one tab: Set, Rule, Form,
   Checks, Result, Broken, Where. Filter by `Result = FAIL` to see only what is wrong
-  across the whole tranche. Long location lists are trimmed, pointing at the set's own
-  report for the full text.
+  across the whole tranche.
+* **Rule key** — what each code means: the rule, what it checks, what a failure means in
+  practice, and which columns or form cells to go and look at.
 
-From the command line, a folder of pairs or a folder of reports both work:
+## How files are paired
 
-```bash
-python multibase_validator/multibase_validator.py FOLDER -o out
-```
+Every file is opened and classified by its tabs, so which form is which never depends on
+the name: an `Amino Acid Variants` tab makes it the SSVL form, a row of multibase headers
+makes it the multibase form, and a report from an earlier run is left alone.
+
+The name only says which **set** a file belongs to. Each name is split into words on any
+punctuation, and words that describe the file rather than the set are dropped —
+`multibase`, `SVL`, `SSVL`, `form`, `submission`, `library`, `validated`, `report`,
+`copy`, `final`, `draft`, `new`, `old`, plain numbers, and labels carrying a number such
+as `Tranche2`, `batch3` or `v2`. The last word left is the key, and two files pair when
+their keys match:
+
+| Multibase form | SSVL form | Key |
+|---|---|---|
+| `SiteTx_multibase_FBXO38.xlsx` | `SiteTx_SVL_form_multibase_Tranche2_FBXO38.xlsx` | `FBXO38` |
+| `multibase_KLHL12.xlsx` | `SVL_form_KLHL12_Tranche2.xlsx` | `KLHL12` |
+| `KEAP1 multibase FINAL.xlsx` | `ssvl-KEAP1-v3.xlsx` | `KEAP1` |
+| `Copy of SiteTx_multibase_VHL.xlsx` | `SiteTx_SVL_form_multibase_Tranche2_VHL (1).xlsx` | `VHL` |
+
+So the names need to agree on the gene (or whatever identifies the set) and nothing else:
+prefixes, word order, separators, case, `Tranche2`, `(1)` and `Copy of` all make no
+difference.
+
+Anything still unpaired gets one more pass: it is matched to the single remaining file of
+the other kind that carries its key word somewhere in the name, and only when that choice
+is unambiguous on both sides. Such a pair is reported with a "check that is right" note.
+A word every file shares, such as a customer prefix, pairs nothing — `SiteTx_multibase_DCAF1.xlsx`
+and `SiteTx_SVL_form_multibase_Tranche2_DCAF15.xlsx` are reported as two unpaired files
+rather than married on `SiteTx`. Unpaired files are listed in the run log and in
+`unpaired_files.txt` inside the ZIP.
 
 ## What it checks
 
@@ -110,4 +137,4 @@ in the same commit as any change to either file — a test checks that it is in 
 Customer workbooks stay outside GitHub. `tests/private_fixtures.json` holds their
 names, SHA-256 hashes and expected results; set `MBV_PRIVATE_FIXTURES` to a folder
 holding them to run that test. Missing fixtures are reported as skipped, never as
-passed. `tests/test_results_v1.04.txt` is the sanitized run.
+passed. `tests/test_results_v1.05.txt` is the sanitized run.

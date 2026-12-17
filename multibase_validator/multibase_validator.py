@@ -40,7 +40,7 @@ import zipfile
 from collections import Counter, defaultdict
 from pathlib import Path
 
-VERSION = "1.04"
+VERSION = "1.05"
 SUFFIX = "_validated_v" + VERSION
 BATCH_SUMMARY_NAME = "batch_summary_v" + VERSION + ".csv"
 
@@ -758,6 +758,44 @@ HEADER_LABELS = ("Multibase form", "Multibase tab", "SSVL form", "Variant rows",
                  "Final sequence length (bp)", "Multibase rows with a broken rule")
 CONSOLIDATED_SHEET = "All sets"
 FINDINGS_SHEET = "Rule results"
+RULE_KEY_SHEET = "Rule key"
+
+# What a failure means and where to go and look, for the key tab.
+RULE_FAILURE = {
+    "M1": (f"An upstream or downstream sequence is shorter than {MIN_FLANK_BP} bp.",
+           "The Upstream / Downstream columns of the flagged rows."),
+    "M2": (f"WT DNA is empty or longer than {MAX_WT_BP} bp.",
+           "The WT DNA column of the flagged rows."),
+    "M3": (f"Variant DNA is empty or longer than {MAX_VARIANT_BP} bp.",
+           "The Variant DNA column of the flagged rows."),
+    "M4": ("upstream + WT + downstream does not occur in the final sequence, so the "
+           "variant cannot be built where the row says. Usually the flanks were taken "
+           "from a different sequence, or the final sequence has been edited since.",
+           f"The flanks and WT of the flagged rows, against '{AA_SHEET}'!"
+           f"{FINAL_SEQUENCE_CELL}."),
+    "M5": ("The WT DNA does not occur in the wildtype ORF, so the row does not describe "
+           "this ORF.",
+           f"The WT DNA column, against '{AA_SHEET}'!{ORF_CELL}."),
+    "M6": (f"More than {MAX_ROWS_PER_COORDINATE} rows share one start or one end "
+           "coordinate, over what the process allows for a single site.",
+           "The DNA start / end index columns; the Where column names the coordinate "
+           "and how many rows use it."),
+    "M7": ("One start coordinate is used with two different end coordinates, so the "
+           "window is not defined.",
+           "The DNA start / end index columns of the flagged rows."),
+    "M8": (f"The WT window sits within {MIN_BARCODE_DISTANCE_BP} bp of a barcode (a run "
+           "of Ns) in the final sequence, too close to read the two apart.",
+           "The Where column gives the gap in bp for each block of rows; the barcode's "
+           f"position is in '{AA_SHEET}'!{FINAL_SEQUENCE_CELL}."),
+    "S1": ("The ticked 'Include site?' boxes do not match the number of unique start/end "
+           "coordinate pairs in the multibase form, or a ticked site has no variant.",
+           f"'{AA_SHEET}' row {CHECKBOX_ROW} (the ticks) and rows "
+           f"{VARIANT_FIRST_ROW}-{VARIANT_LAST_ROW} (A - DELETION)."),
+    "S2": ("The Barcodes tab does not hold one row per ticked box, or its 5'/3' flanking "
+           "sequences are not what actually flanks the barcode in the final sequence.",
+           f"'{BARCODE_SHEET}' rows {BARCODE_HEADER_ROW + 1} down, and "
+           f"{BARCODE_FIVE_FLANK_CELL} / {BARCODE_THREE_FLANK_CELL}."),
+}
 
 
 def report_record(key, report, report_name, max_locations=25):
@@ -843,7 +881,8 @@ def build_consolidated(records, title="", max_where=400):
     overview.append([f"Multibase / SSVL validation - {len(records)} set(s)"
                      + (f" - {title}" if title else "") + f" - version {VERSION}"])
     overview["A1"].font = style["bold"]
-    overview.append([])
+    overview.append([f"Rule codes M1-S2 are explained on the '{RULE_KEY_SHEET}' tab; "
+                     f"every set's rule results are on '{FINDINGS_SHEET}'."])
     header = (["Set", "Result", "Rules broken", "Variant rows", "Unique start/end pairs",
                "Ticked boxes", "Rows highlighted"] + rules_in_order
               + ["Multibase form", "SSVL form", "Report"])
@@ -920,6 +959,28 @@ def build_consolidated(records, title="", max_where=400):
     findings.freeze_panes = "A2"
     findings.auto_filter.ref = f"A1:G{findings.max_row}"
 
+    # ------------------------------------------- tab 3: what the rule codes mean
+    key_sheet = workbook.create_sheet(RULE_KEY_SHEET)
+    key_sheet.append([f"What the rule codes mean - version {VERSION}"])
+    key_sheet["A1"].font = style["bold"]
+    key_sheet.append([])
+    key_header = ["Rule", "Form", "What it checks", "What a failure means", "Where to look"]
+    key_sheet.append(key_header)
+    for column in range(1, len(key_header) + 1):
+        cell = key_sheet.cell(row=3, column=column)
+        cell.font = style["bold"]
+        cell.fill = style["head"]
+    for rule in rules_in_order:
+        meaning, where = RULE_FAILURE[rule]
+        key_sheet.append([rule, "Multibase" if rule in MULTIBASE_RULES else "SSVL",
+                          RULE_TEXT[rule], meaning, where])
+        for column in (3, 4, 5):
+            key_sheet.cell(row=key_sheet.max_row, column=column).alignment = Alignment(
+                wrap_text=True, vertical="top")
+    for letter, width in zip("ABCDE", (7, 11, 52, 62, 52)):
+        key_sheet.column_dimensions[letter].width = width
+    key_sheet.freeze_panes = "A4"
+
     buffer = io.BytesIO()
     workbook.save(buffer)
     workbook.close()
@@ -952,24 +1013,50 @@ def consolidated_name(stem):
     return f"{stem}_consolidated_v{VERSION}.xlsx"
 
 
+# Words that say what a file is rather than which set it belongs to. They are
+# ignored when matching one form to another, so only the distinctive part counts.
+IGNORED_NAME_TOKENS = frozenset("""
+MULTIBASE MULTI BASE SVL SSVL FORM FORMS SUBMISSION LIBRARY TRANCHE BATCH SET
+VALIDATED CONSOLIDATED REPORT COPY FINAL DRAFT NEW OLD REV REVISED VERSION
+V XLSX SHEET TEMPLATE AA DNA ORF SITE SITES SATURATION VARIANT VARIANTS
+""".split())
+
+
+# Labels that carry a number, e.g. Tranche2, batch3, v1_2: still only a label.
+NUMBERED_LABEL = re.compile(
+    r"(?:TRANCHE|BATCH|SET|PART|ROUND|REV|VER|VERSION|V)\d+(?:[._]\d+)*\Z")
+
+
+def name_tokens(name):
+    """The words of a file name, in order, with the uninformative ones dropped."""
+    words = [word.upper() for word in re.split(r"[^A-Za-z0-9]+", Path(name).stem) if word]
+    kept = [word for word in words
+            if word not in IGNORED_NAME_TOKENS and not word.isdigit()
+            and not NUMBERED_LABEL.match(word)]
+    return kept or words
+
+
 def pair_key(name):
-    """The token both halves of a pair share: the last word of the file name.
+    """The word that says which set a file belongs to: its last distinctive word.
 
     SiteTx_multibase_FBXO38.xlsx and SiteTx_SVL_form_multibase_Tranche2_FBXO38.xlsx
-    both key on FBXO38.
+    both key on FBXO38, and so does FBXO38_multibase_v2.xlsx, because "multibase",
+    "SVL form", "Tranche2" and "v2" say what the file is, not which set it is.
     """
-    return Path(name).stem.split("_")[-1].strip().upper()
+    return name_tokens(name)[-1].strip().upper()
 
 
 def pair_folder(files):
     """Sort (name, path) pairs into {key: {'multibase': …, 'ssvl': …}} plus leftovers.
 
-    Each file is classified by its tabs, so a name that does not say which form it
-    is still lands in the right slot. Returns (pairs, problems) with pairs sorted
-    by key; problems lists keys that did not come out as exactly one of each.
+    Each file is classified by its tabs, so a file that does not say in its name
+    which form it is still lands in the right slot. Two files are a pair when their
+    last distinctive word matches (FBXO38); anything left over is paired with the
+    one file it shares a distinctive word with, when that choice is unambiguous on
+    both sides. Returns (pairs, problems), pairs sorted by key.
     """
     groups = defaultdict(dict)
-    problems = []
+    problems, leftovers = [], []
     for name, path in files:
         if Path(name).suffix.lower() not in EXCEL_EXTENSIONS:
             continue
@@ -986,16 +1073,45 @@ def pair_folder(files):
                             f"({groups[key][kind][0]} and {name}); using the first.")
             continue
         groups[key][kind] = (name, path)
-    pairs, ordered = {}, sorted(groups)
-    for key in ordered:
+
+    pairs = {}
+    for key in sorted(groups):
         group = groups[key]
         if "multibase" in group and "ssvl" in group:
             pairs[key] = group
         else:
-            missing = "SSVL form" if "ssvl" not in group else "multibase form"
-            have = next(iter(group.values()))[0]
-            problems.append(f"{key}: no {missing} to go with {have}.")
-    return pairs, problems
+            kind = "multibase" if "multibase" in group else "ssvl"
+            leftovers.append((key, kind, group[kind]))
+
+    # Second pass: pair what is left on a word the two share, but only on a word
+    # that singles them out - one leftover of each kind and no others. A prefix every
+    # file carries (SiteTx) or a gene that appears three times cannot pair anything,
+    # so DCAF1 is never married to DCAF15.
+    matched = set()
+    by_token = defaultdict(lambda: {"multibase": [], "ssvl": []})
+    for key, kind, entry in leftovers:
+        for token in set(name_tokens(entry[0])):
+            by_token[token][kind].append((key, entry))
+    for token in sorted(by_token):
+        sides = by_token[token]
+        if len(sides["multibase"]) != 1 or len(sides["ssvl"]) != 1:
+            continue
+        (multibase_key, multibase_entry), (ssvl_key, ssvl_entry) = \
+            sides["multibase"][0], sides["ssvl"][0]
+        if multibase_key in matched or ssvl_key in matched:
+            continue
+        if token != multibase_key and token != ssvl_key:
+            continue  # a word neither file is keyed on (a shared prefix) pairs nothing
+        pairs[multibase_key] = {"multibase": multibase_entry, "ssvl": ssvl_entry}
+        matched.update({multibase_key, ssvl_key})
+        problems.append(f"{multibase_entry[0]} and {ssvl_entry[0]} were paired on "
+                        f"'{token}', not on their last word - check that is right.")
+    for key, kind, entry in leftovers:
+        if key in matched:
+            continue
+        missing = "SSVL form" if kind == "multibase" else "multibase form"
+        problems.append(f"{key}: no {missing} to go with {entry[0]}.")
+    return {key: pairs[key] for key in sorted(pairs)}, problems
 
 
 def batch_summary_rows(records):

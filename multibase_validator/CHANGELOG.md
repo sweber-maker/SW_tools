@@ -1,5 +1,19 @@
 # Changelog - multibase / SSVL validator
 
+## 1.05 - 2026-12-17
+
+* The consolidated workbook has a `Rule key` tab: every code with what it checks, what a
+  failure means in practice, and which columns or form cells to go and look at. The
+  `All sets` tab points at it.
+* Pairing no longer depends on the two names ending in the same word. Words that describe
+  the file rather than the set are dropped first - `multibase`, `SVL`, `form`, `copy`,
+  `final`, plain numbers and numbered labels such as `Tranche2`, `batch3` or `v2` - so
+  `multibase_KLHL12.xlsx` pairs with `SVL_form_KLHL12_Tranche2.xlsx`, and
+  `KEAP1 multibase FINAL.xlsx` with `ssvl-KEAP1-v3.xlsx`.
+* Whatever is left over is paired only on a word that singles two files out, and the pair
+  is reported for checking. A prefix every file carries pairs nothing, so two different
+  sets are never married to each other: they are reported as unpaired instead.
+
 ## 1.04 - 2026-12-17
 
 A batch run can no longer lose sets quietly.

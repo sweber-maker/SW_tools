@@ -1,9 +1,13 @@
 test_a_folder_with_no_pairs_is_refused (test_a_folder_with_no_pairs_is_refused) ... ok
+test_a_near_miss_pairs_on_the_shared_key_word_with_a_note (test_a_near_miss_pairs_on_the_shared_key_word_with_a_note) ... ok
+test_a_shared_prefix_never_pairs_two_different_sets (test_a_shared_prefix_never_pairs_two_different_sets) ... ok
 test_an_interrupted_run_is_picked_back_up (test_an_interrupted_run_is_picked_back_up) ... ok
 test_drive_folder_id_from_link_or_id (test_drive_folder_id_from_link_or_id) ... ok
+test_names_that_differ_in_shape_still_pair (test_names_that_differ_in_shape_still_pair) ... ok
 test_notebook_has_the_drive_folder_cell (test_notebook_has_the_drive_folder_cell) ... ok
 test_pair_folder_matches_both_halves (test_pair_folder_matches_both_halves) ... ok
 test_pair_folder_reports_an_unmatched_file (test_pair_folder_reports_an_unmatched_file) ... ok
+test_pair_key_ignores_words_that_say_what_a_file_is (test_pair_key_ignores_words_that_say_what_a_file_is) ... ok
 test_pair_key_uses_the_last_word (test_pair_key_uses_the_last_word) ... ok
 test_unpaired_files_are_listed_in_the_zip (test_unpaired_files_are_listed_in_the_zip) ... ok
 test_validate_batch_keeps_going_after_a_bad_pair (test_validate_batch_keeps_going_after_a_bad_pair) ... ok
@@ -43,7 +47,7 @@ test_s2_is_skipped_when_barcodes_are_not_requested (test_multibase_validator.Val
 test_summary_text_lists_broken_rules (test_summary_text_lists_broken_rules) ... ok
 
 ----------------------------------------------------------------------
-Ran 43 tests in 16.859s
+Ran 47 tests in 17.062s
 
 OK
 

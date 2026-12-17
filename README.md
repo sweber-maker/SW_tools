@@ -16,7 +16,7 @@ Developer instructions, conversion rules, test results and older versions are un
 
 ## Multibase / SSVL validator
 
-**Version 1.04.** Checks a multibase form against its SSVL submission form: flank and
+**Version 1.05.** Checks a multibase form against its SSVL submission form: flank and
 sequence lengths, the variant context in the final sequence to be delivered, coordinate
 limits, barcode clearance, and the SSVL checkbox / barcode tabs. It writes a Summary tab
 of broken rules and a Multibase tab with the offending cells highlighted.

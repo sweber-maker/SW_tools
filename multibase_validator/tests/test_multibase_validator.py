@@ -378,6 +378,50 @@ class BatchTests(unittest.TestCase):
         self.assertIn("multibase", pairs["AAA"])
         self.assertIn("ssvl", pairs["AAA"])
 
+    def test_pair_key_ignores_words_that_say_what_a_file_is(self):
+        for name, key in (
+                ("SiteTx_multibase_FBXO38.xlsx", "FBXO38"),
+                ("SiteTx_SVL_form_multibase_Tranche2_FBXO38.xlsx", "FBXO38"),
+                ("FBXO38_multibase_v2.xlsx", "FBXO38"),
+                ("multibase_KLHL12.xlsx", "KLHL12"),
+                ("SVL_form_KLHL12_Tranche2.xlsx", "KLHL12"),
+                ("Copy of SiteTx_multibase_VHL.xlsx", "VHL"),
+                ("SiteTx_SVL_form_multibase_Tranche2_VHL (1).xlsx", "VHL"),
+                ("ssvl-KEAP1-v3.xlsx", "KEAP1"),
+                ("KEAP1 multibase FINAL.xlsx", "KEAP1")):
+            self.assertEqual(mbv.pair_key(name), key, name)
+
+    def test_names_that_differ_in_shape_still_pair(self):
+        scenario = Scenario()
+        multibase, form = scenario.files()
+        self.write("multibase_KLHL12.xlsx", multibase)
+        self.write("SVL_form_KLHL12_Tranche2.xlsx", form)
+        pairs, problems = mbv.pair_folder(self.written)
+        self.assertEqual(sorted(pairs), ["KLHL12"])
+        self.assertEqual(problems, [])
+
+    def test_a_shared_prefix_never_pairs_two_different_sets(self):
+        scenario = Scenario()
+        multibase, form = scenario.files()
+        self.write("SiteTx_multibase_DCAF1.xlsx", multibase)
+        self.write("SiteTx_SVL_form_multibase_Tranche2_DCAF15.xlsx", form)
+        pairs, problems = mbv.pair_folder(self.written)
+        self.assertEqual(pairs, {})
+        self.assertEqual(len(problems), 2)
+        self.assertTrue(any("DCAF1:" in problem for problem in problems))
+        self.assertTrue(any("DCAF15:" in problem for problem in problems))
+
+    def test_a_near_miss_pairs_on_the_shared_key_word_with_a_note(self):
+        scenario = Scenario()
+        multibase, form = scenario.files()
+        self.write("multibase_GID4.xlsx", multibase)
+        self.write("SSVL_GID4_resubmission_2.xlsx", form)
+        pairs, problems = mbv.pair_folder(self.written)
+        self.assertEqual(sorted(pairs), ["GID4"])
+        self.assertEqual(len(problems), 1)
+        self.assertIn("paired on 'GID4'", problems[0])
+        self.assertIn("check that is right", problems[0])
+
     def test_pair_folder_reports_an_unmatched_file(self):
         self.add_set("AAA")
         scenario = Scenario()
@@ -539,7 +583,14 @@ class ConsolidationTests(unittest.TestCase):
         self.assertEqual(problems, [])
         blob = mbv.build_consolidated(records, title="tranche")
         workbook = openpyxl.load_workbook(io.BytesIO(blob))
-        self.assertEqual(workbook.sheetnames, [mbv.CONSOLIDATED_SHEET, mbv.FINDINGS_SHEET])
+        self.assertEqual(workbook.sheetnames,
+                         [mbv.CONSOLIDATED_SHEET, mbv.FINDINGS_SHEET, mbv.RULE_KEY_SHEET])
+        key_sheet = workbook[mbv.RULE_KEY_SHEET]
+        key_rows = {row[0]: row for row in key_sheet.iter_rows(min_row=4, values_only=True)}
+        self.assertEqual(sorted(key_rows), sorted(mbv.MULTIBASE_RULES + mbv.SSVL_RULES))
+        self.assertEqual(key_rows["M8"][2], mbv.RULE_TEXT["M8"])
+        self.assertIn("within 35 bp of a barcode", key_rows["M8"][3])
+        self.assertTrue(all(row[4] for row in key_rows.values()))   # every rule says where
         overview = workbook[mbv.CONSOLIDATED_SHEET]
         rows = {row[0]: row for row in overview.iter_rows(min_row=4, values_only=True)}
         self.assertEqual(rows["AAA"][1], "PASS")

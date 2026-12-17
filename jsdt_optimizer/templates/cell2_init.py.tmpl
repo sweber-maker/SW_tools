@@ -1,0 +1,21 @@
+#@title Fast Optimization Code Initialization
+#@markdown Loads the optimizer engine and installs dependencies. The embedded code is hidden.
+WORKER_B64 = '{WORKER_B64}'
+
+
+import os, json, sys, subprocess, zipfile, time, base64, gzip
+from pathlib import Path
+from google.colab import files
+# Install worker dependencies in the same Python environment used by subprocess jobs.
+subprocess.check_call([sys.executable, '-m', 'pip', 'install', '-q', 'python-codon-tables', 'biopython', 'openpyxl', 'pandas', 'pyarrow'])
+# Verify imports in a fresh worker subprocess, not only in this notebook kernel.
+subprocess.check_call([sys.executable, '-c',
+    'import Bio.Seq, Bio.Data.CodonTable, python_codon_tables, pandas, openpyxl; print("Worker dependencies verified")'])
+VERSION = '{VERSION}'  # single source of truth for the version shown and used below
+ROOT = Path(f'/content/JSDT_v{VERSION}')
+ROOT.mkdir(exist_ok=True)
+(ROOT/'worker.py').write_bytes(gzip.decompress(base64.b64decode(WORKER_B64)))
+print(f'JSDT Colab v{VERSION} initialized. Core SHA256:', __import__('hashlib').sha256((ROOT/'worker.py').read_bytes()).hexdigest())
+try: _ncores = len(os.sched_getaffinity(0))
+except Exception: _ncores = os.cpu_count() or 1
+print(f'Available CPU cores: {_ncores}')

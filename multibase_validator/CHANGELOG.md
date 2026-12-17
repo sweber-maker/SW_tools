@@ -1,5 +1,18 @@
 # Changelog - multibase / SSVL validator
 
+## 1.03 - 2026-12-17
+
+* Consolidated workbook for a whole tranche: an `All sets` tab with one row per pair
+  (PASS/FAIL, the rules broken, row and checkbox counts, and a count per rule) and a
+  `Rule results` tab holding every set's rule results stacked into one filterable tab.
+  A batch run now writes it into the ZIP beside the per-pair reports.
+* The folder control also accepts a folder of reports from an earlier run and
+  consolidates them without revalidating, so a tranche already checked does not have to
+  be run again.
+* Report workbooks are recognised as reports: they are skipped when pairing a folder
+  that holds both inputs and outputs, and the uploader says so instead of trying to
+  validate one.
+
 ## 1.02 - 2026-12-17
 
 * Folder mode: validate a whole tranche in one run instead of uploading each pair.

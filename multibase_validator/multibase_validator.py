@@ -37,7 +37,7 @@ import zipfile
 from collections import Counter, defaultdict
 from pathlib import Path
 
-VERSION = "1.02"
+VERSION = "1.03"
 SUFFIX = "_validated_v" + VERSION
 BATCH_SUMMARY_NAME = "batch_summary_v" + VERSION + ".csv"
 
@@ -183,6 +183,8 @@ def classify(name, data):
     names = [html.unescape(match) for match in re.findall(r'<sheet[^>]*\bname="([^"]*)"', book)]
     if AA_SHEET in names:
         return "ssvl"
+    if "Summary" in names and (CONSOLIDATED_SHEET in names or "Multibase" in names):
+        return "report"   # a report this tool wrote, not an input form
     return "multibase"
 
 
@@ -569,6 +571,36 @@ def _fills():
     }
 
 
+def location_text(sheet, locations, limit=25):
+    """Where a rule broke, in at most `limit` lines.
+
+    Multibase hits arrive as (row, detail); runs of neighbouring rows that break a
+    rule the same way collapse into one line, so a rule broken by hundreds of rows
+    stays readable. SSVL hits are already written out and pass through.
+    """
+    if not locations:
+        return ""
+    if not isinstance(locations[0], tuple):
+        shown = list(locations[:limit])
+        if len(locations) > limit:
+            shown.append(f"... and {len(locations) - limit} more")
+        return "\n".join(shown)
+    runs = []
+    for excel_row, detail in locations:
+        if runs and runs[-1][2] == detail and runs[-1][1] + 1 == excel_row:
+            runs[-1][1] = excel_row
+        else:
+            runs.append([excel_row, excel_row, detail])
+    shown = []
+    for first, last, detail in runs[:limit]:
+        where = (f"'{sheet}' row {first}" if first == last
+                 else f"'{sheet}' rows {first}-{last} ({last - first + 1} rows)")
+        shown.append(f"{where}: {detail}")
+    if len(runs) > limit:
+        shown.append(f"... and {len(runs) - limit} more blocks of rows")
+    return "\n".join(shown)
+
+
 def build_report(report, max_locations=25):
     """Return the validation workbook as bytes."""
     import openpyxl
@@ -613,37 +645,12 @@ def build_report(report, max_locations=25):
         failed = len(locations)
         row = summary.max_row + 1
         summary.append([rule, form, RULE_TEXT[rule], "FAIL" if failed else "PASS",
-                        failed, "" if not failed else _location_text(locations, max_locations)])
+                        failed, location_text(multibase["sheet"], locations, max_locations)])
         result = summary.cell(row=row, column=4)
         result.fill = style["bad"] if failed else style["good"]
         result.font = style["bad_font"] if failed else style["good_font"]
         summary.cell(row=row, column=6).alignment = openpyxl.styles.Alignment(wrap_text=True,
                                                                              vertical="top")
-
-    def _location_text(locations, limit):
-        if not locations:
-            return ""
-        if not isinstance(locations[0], tuple):
-            shown = list(locations[:limit])
-            if len(locations) > limit:
-                shown.append(f"... and {len(locations) - limit} more")
-            return "\n".join(shown)
-        # Runs of neighbouring rows that break a rule the same way collapse into
-        # one line, so a rule broken by hundreds of rows stays readable.
-        sheet, runs = multibase["sheet"], []
-        for excel_row, detail in locations:
-            if runs and runs[-1][2] == detail and runs[-1][1] + 1 == excel_row:
-                runs[-1][1] = excel_row
-            else:
-                runs.append([excel_row, excel_row, detail])
-        shown = []
-        for first, last, detail in runs[:limit]:
-            where = (f"'{sheet}' row {first}" if first == last
-                     else f"'{sheet}' rows {first}-{last} ({last - first + 1} rows)")
-            shown.append(f"{where}: {detail}")
-        if len(runs) > limit:
-            shown.append(f"... and {len(runs) - limit} more blocks of rows")
-        return "\n".join(shown)
 
     for rule in MULTIBASE_RULES:
         add_rule(rule, "Multibase", violations[rule])
@@ -739,6 +746,209 @@ def summary_text(report):
     return "\n".join(lines)
 
 
+# ------------------------------------------------------- consolidating a tranche
+
+HEADER_LABELS = ("Multibase form", "Multibase tab", "SSVL form", "Variant rows",
+                 "Unique start/end pairs", "Ticked 'Include site?' boxes",
+                 "Barcodes requested", "Barcode rows on Barcodes tab",
+                 "Barcodes (N runs) in final sequence", "Wildtype ORF length (bp)",
+                 "Final sequence length (bp)", "Multibase rows with a broken rule")
+CONSOLIDATED_SHEET = "All sets"
+FINDINGS_SHEET = "Rule results"
+
+
+def report_record(key, report, report_name, max_locations=25):
+    """One tranche entry, taken from a validation run still in memory."""
+    stats, violations = report["stats"], report["violations"]
+    sheet = report["multibase"]["sheet"]
+    return {
+        "set": key,
+        "multibase": report["multibase"]["name"],
+        "ssvl": report["ssvl"]["name"],
+        "report": report_name,
+        "header": {
+            "Multibase form": report["multibase"]["name"],
+            "Multibase tab": f"{sheet} (header row {report['multibase']['header_row']})",
+            "SSVL form": report["ssvl"]["name"],
+            "Variant rows": stats["rows"],
+            "Unique start/end pairs": stats["pairs"],
+            "Ticked 'Include site?' boxes": stats["checked"],
+            "Barcodes requested": "Yes" if stats["barcoded"] else "No",
+            "Barcode rows on Barcodes tab": stats["barcode_rows"],
+            "Barcodes (N runs) in final sequence": stats["barcodes"],
+            "Wildtype ORF length (bp)": stats["orf_bp"],
+            "Final sequence length (bp)": stats["final_bp"],
+            "Multibase rows with a broken rule": stats["flagged_rows"],
+        },
+        "rules": [{"rule": rule,
+                   "form": "Multibase" if rule in MULTIBASE_RULES else "SSVL",
+                   "checks": RULE_TEXT[rule],
+                   "result": "FAIL" if violations[rule] else "PASS",
+                   "broken": len(violations[rule]),
+                   "where": location_text(sheet, violations[rule], max_locations)}
+                  for rule in MULTIBASE_RULES + SSVL_RULES],
+    }
+
+
+def read_report(name, data):
+    """One tranche entry, read back from a report workbook this tool wrote."""
+    workbook = _load(data, data_only=True)
+    try:
+        if "Summary" not in workbook.sheetnames:
+            raise ValidationError(
+                f"{name}: this is not a validation report (it has no Summary tab).")
+        sheet = workbook["Summary"]
+        header, rules, in_rules = {}, [], False
+        for row in sheet.iter_rows(values_only=True):
+            first = _text(row[0] if row else None)
+            if first == "Rule":
+                in_rules = True
+                continue
+            if in_rules and first in RULE_TEXT:
+                rules.append({"rule": first, "form": _text(row[1]), "checks": _text(row[2]),
+                              "result": _text(row[3]),
+                              "broken": _as_int(row[4]) or 0, "where": _text(row[5])})
+            elif not in_rules and first in HEADER_LABELS:
+                header[first] = row[1]
+        if not rules:
+            raise ValidationError(f"{name}: the Summary tab holds no rule results.")
+        return {"set": pair_key(_text(header.get("Multibase form")) or name),
+                "multibase": _text(header.get("Multibase form")),
+                "ssvl": _text(header.get("SSVL form")),
+                "report": name, "header": header, "rules": rules}
+    finally:
+        workbook.close()
+
+
+def build_consolidated(records, title="", max_where=400):
+    """One workbook for a whole tranche: a roll-up tab and every rule result.
+
+    Returns the workbook as bytes. `records` come from report_record (a live run)
+    or read_report (saved report workbooks); both carry the same fields.
+    """
+    import openpyxl
+    from openpyxl.styles import Alignment
+    from openpyxl.utils import get_column_letter
+
+    style = _fills()
+    rules_in_order = list(MULTIBASE_RULES + SSVL_RULES)
+    workbook = openpyxl.Workbook()
+
+    # ------------------------------------------------- tab 1: one row per set
+    overview = workbook.active
+    overview.title = CONSOLIDATED_SHEET
+    overview.append([f"Multibase / SSVL validation - {len(records)} set(s)"
+                     + (f" - {title}" if title else "") + f" - version {VERSION}"])
+    overview["A1"].font = style["bold"]
+    overview.append([])
+    header = (["Set", "Result", "Rules broken", "Variant rows", "Unique start/end pairs",
+               "Ticked boxes", "Rows highlighted"] + rules_in_order
+              + ["Multibase form", "SSVL form", "Report"])
+    header_row = overview.max_row + 1
+    overview.append(header)
+    for column in range(1, len(header) + 1):
+        cell = overview.cell(row=header_row, column=column)
+        cell.font = style["bold"]
+        cell.fill = style["head"]
+    for record in records:
+        if record.get("error"):
+            row = overview.max_row + 1
+            overview.append([record["set"], "ERROR", record["error"]]
+                            + [""] * (len(header) - 5)
+                            + [record.get("multibase", ""), record.get("ssvl", "")])
+            overview.cell(row=row, column=2).fill = style["bad"]
+            overview.cell(row=row, column=2).font = style["bad_font"]
+            continue
+        by_rule = {entry["rule"]: entry for entry in record["rules"]}
+        broken = [rule for rule in rules_in_order
+                  if by_rule.get(rule, {}).get("result") == "FAIL"]
+        row = overview.max_row + 1
+        overview.append([record["set"], "FAIL" if broken else "PASS", ", ".join(broken),
+                         record["header"].get("Variant rows"),
+                         record["header"].get("Unique start/end pairs"),
+                         record["header"].get("Ticked 'Include site?' boxes"),
+                         record["header"].get("Multibase rows with a broken rule")]
+                        + [by_rule.get(rule, {}).get("broken", "") for rule in rules_in_order]
+                        + [record["multibase"], record["ssvl"], record["report"]])
+        result = overview.cell(row=row, column=2)
+        result.fill = style["bad"] if broken else style["good"]
+        result.font = style["bad_font"] if broken else style["good_font"]
+        for offset, rule in enumerate(rules_in_order):
+            cell = overview.cell(row=row, column=8 + offset)
+            if by_rule.get(rule, {}).get("result") == "FAIL":
+                cell.fill = style["bad"]
+                cell.font = style["bad_font"]
+    widths = ([12, 10, 22, 12, 13, 12, 14] + [7] * len(rules_in_order) + [34, 44, 40])
+    for index, width in enumerate(widths, start=1):
+        overview.column_dimensions[get_column_letter(index)].width = width
+    overview.freeze_panes = f"B{header_row + 1}"
+    overview.auto_filter.ref = f"A{header_row}:{get_column_letter(len(header))}{overview.max_row}"
+
+    # --------------------------------- tab 2: every set's rule results, stacked
+    findings = workbook.create_sheet(FINDINGS_SHEET)
+    findings_header = ["Set", "Rule", "Form", "Checks", "Result", "Broken", "Where"]
+    findings.append(findings_header)
+    for column in range(1, len(findings_header) + 1):
+        cell = findings.cell(row=1, column=column)
+        cell.font = style["bold"]
+        cell.fill = style["head"]
+    for record in records:
+        if record.get("error"):
+            row = findings.max_row + 1
+            findings.append([record["set"], "", "", "", "ERROR", "", record["error"]])
+            findings.cell(row=row, column=5).fill = style["bad"]
+            findings.cell(row=row, column=5).font = style["bad_font"]
+            continue
+        for entry in record["rules"]:
+            row = findings.max_row + 1
+            where = entry["where"] or ""
+            if len(where) > max_where:
+                where = where[:max_where].rsplit("\n", 1)[0] + "\n... see the set's own report"
+            findings.append([record["set"], entry["rule"], entry["form"], entry["checks"],
+                             entry["result"], entry["broken"], where])
+            result = findings.cell(row=row, column=5)
+            failed = entry["result"] == "FAIL"
+            result.fill = style["bad"] if failed else style["good"]
+            result.font = style["bad_font"] if failed else style["good_font"]
+            findings.cell(row=row, column=7).alignment = Alignment(wrap_text=True,
+                                                                   vertical="top")
+    for letter, width in zip("ABCDEFG", (12, 7, 11, 58, 9, 9, 95)):
+        findings.column_dimensions[letter].width = width
+    findings.freeze_panes = "A2"
+    findings.auto_filter.ref = f"A1:G{findings.max_row}"
+
+    buffer = io.BytesIO()
+    workbook.save(buffer)
+    workbook.close()
+    return buffer.getvalue()
+
+
+def consolidate_report_files(files, title="", progress=None):
+    """Build the consolidated workbook from saved report workbooks.
+
+    `files` is a list of (name, path); anything that is not a report written by
+    this tool is skipped with a note. Returns (records, problems).
+    """
+    say = progress or (lambda message: None)
+    records, problems = [], []
+    for name, path in sorted(files, key=lambda item: item[0]):
+        if Path(name).suffix.lower() not in EXCEL_EXTENSIONS:
+            continue
+        try:
+            record = read_report(name, Path(path).read_bytes())
+        except ValidationError as exc:
+            problems.append(str(exc))
+            continue
+        say(f"  read {name}")
+        records.append(record)
+    records.sort(key=lambda record: record["set"])
+    return records, problems
+
+
+def consolidated_name(stem):
+    return f"{stem}_consolidated_v{VERSION}.xlsx"
+
+
 def pair_key(name):
     """The token both halves of a pair share: the last word of the file name.
 
@@ -765,6 +975,8 @@ def pair_folder(files):
         except ValidationError as exc:
             problems.append(f"{name}: {exc}")
             continue
+        if kind == "report":
+            continue  # a report from an earlier run, sitting beside its inputs
         key = pair_key(name)
         if kind in groups[key]:
             problems.append(f"{key}: more than one {kind} form "
@@ -838,6 +1050,14 @@ def validate_batch(files, progress=None, zip_stem="multibase_SSVL"):
             results.append((key, {"report": report, "report_name": report_name,
                                   "multibase": multibase_name, "ssvl": ssvl_name}))
             say("    " + summary_text(report).replace("\n", "\n    "))
+        records = [report_record(key, entry["report"], entry["report_name"])
+                   if not entry.get("error")
+                   else {"set": key, "error": entry["error"], "multibase": entry["multibase"],
+                         "ssvl": entry["ssvl"], "report": "", "header": {}, "rules": []}
+                   for key, entry in results]
+        if records:
+            archive.writestr(consolidated_name(zip_stem),
+                             build_consolidated(records, title=zip_stem))
         rows = batch_summary_rows(results)
         text = io.StringIO()
         csv.writer(text, lineterminator="\n").writerows(rows)
@@ -845,6 +1065,32 @@ def validate_batch(files, progress=None, zip_stem="multibase_SSVL"):
         if problems:
             archive.writestr("unpaired_files.txt", "\n".join(problems) + "\n")
     return f"{zip_stem}{SUFFIX}.zip", buffer.getvalue(), results, problems
+
+
+def run_folder(files, stem="multibase_SSVL", progress=None):
+    """Validate a folder of form pairs, or consolidate a folder of reports.
+
+    Returns (name, bytes, overview). A folder holding form pairs gives the ZIP of
+    reports; a folder holding reports from an earlier run gives the consolidated
+    workbook, so the same control serves both.
+    """
+    say = progress or (lambda message: None)
+    pairs, _ = pair_folder(files)
+    if pairs:
+        name, blob, results, problems = validate_batch(files, progress=say, zip_stem=stem)
+        return name, blob, batch_overview(results, problems)
+    records, problems = consolidate_report_files(files, title=stem, progress=say)
+    if not records:
+        raise ValidationError(
+            "That folder holds neither form pairs nor validation reports."
+            + ("\n" + "\n".join(problems) if problems else ""))
+    broken = [record["set"] for record in records
+              if any(entry["result"] == "FAIL" for entry in record["rules"])]
+    overview = [f"Consolidated {len(records)} report(s); "
+                f"{len(records) - len(broken)} with every rule passing."]
+    overview += ["  ! " + problem for problem in problems]
+    return (consolidated_name(stem), build_consolidated(records, title=stem),
+            "\n".join(overview))
 
 
 def batch_overview(results, problems):
@@ -905,6 +1151,10 @@ class Upload:
         self._parts.pop(upload_id, None)
         data = bytes(buffer)
         kind = classify(name, data)
+        if kind == "report":
+            raise ValidationError(
+                f"{name} is a validation report, not a form to validate. Upload the "
+                "multibase form and the SSVL form themselves.")
         self._held[kind] = (name, data)
         other = "ssvl" if kind == "multibase" else "multibase"
         label = {"multibase": "multibase form", "ssvl": "SSVL form"}
@@ -1023,6 +1273,19 @@ def main(argv=None):
         files = [(path.name, path) for folder in folders
                  for path in sorted(folder.iterdir()) if path.is_file()]
         stem = folders[0].resolve().name if len(folders) == 1 else "multibase_SSVL"
+        pairs, _ = pair_folder(files)
+        if not pairs:
+            # A folder of reports from an earlier run: consolidate them instead.
+            records, problems = consolidate_report_files(files, title=stem, progress=print)
+            if not records:
+                raise SystemExit("That folder holds neither form pairs nor validation reports."
+                                 + ("\n" + "\n".join(problems) if problems else ""))
+            name = consolidated_name(stem)
+            (destination / name).write_bytes(build_consolidated(records, title=stem))
+            for problem in problems:
+                print("! " + problem)
+            print(f"Consolidated {len(records)} report(s) into {destination / name}")
+            return 0
         name, blob, results, problems = validate_batch(files, progress=print, zip_stem=stem)
         (destination / name).write_bytes(blob)
         print(batch_overview(results, problems))

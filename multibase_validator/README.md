@@ -1,12 +1,12 @@
 # Multibase / SSVL validator
 
-**Version 1.02.** Checks a *multibase* form against its *SSVL* (site saturation variant
+**Version 1.03.** Checks a *multibase* form against its *SSVL* (site saturation variant
 library) submission form and writes an Excel report.
 
 [**Open in Google Colab**](https://colab.research.google.com/github/sweber-maker/SW_tools/blob/main/multibase_validator/Multibase_Validator.ipynb)
 — click ▶ once, then drop both forms (together or one after the other; each is
 recognised automatically). The report downloads as
-`<multibase filename stem>_validated_v1.02.xlsx`.
+`<multibase filename stem>_validated_v1.03.xlsx`.
 
 ## A whole Drive folder at once
 
@@ -14,16 +14,34 @@ The second cell of the notebook takes a Google Drive folder address instead of u
 It downloads every `.xlsx` in the folder, pairs each multibase form with the SSVL form
 whose file name ends the same way (`SiteTx_multibase_FBXO38.xlsx` with
 `SiteTx_SVL_form_multibase_Tranche2_FBXO38.xlsx` — both key on `FBXO38`), validates each
-pair, and downloads one ZIP holding every report plus `batch_summary_v1.02.csv`, a
-row per pair with its PASS/FAIL and a count for each rule. Files with no partner are
-listed in `unpaired_files.txt` inside the ZIP, and a pair that cannot be read is
-recorded as an error without stopping the run. The downloaded copies are deleted from
-the Colab disk once the ZIP is built.
+pair, and downloads one ZIP holding
 
-The same thing from the command line:
+* a report per pair,
+* `<folder>_consolidated_v1.03.xlsx` — the whole tranche in one workbook (below),
+* `batch_summary_v1.03.csv` — the same roll-up as a plain CSV,
+* `unpaired_files.txt` — any file with no partner.
+
+A pair that cannot be read is recorded as an error without stopping the run, and the
+downloaded copies are deleted from the Colab disk once the ZIP is built.
+
+## The consolidated workbook
+
+Point the same cell at a folder of **reports** from an earlier run and it consolidates
+those instead, without revalidating — useful when the forms have already been checked.
+Either way the consolidated workbook holds two tabs:
+
+* **All sets** — one row per pair: PASS/FAIL, which rules broke, the variant / coordinate
+  pair / ticked box counts, how many rows are highlighted, a count per rule (M1 … S2,
+  failures filled red), and the file names. Filters are on.
+* **Rule results** — every set's Summary rows stacked into one tab: Set, Rule, Form,
+  Checks, Result, Broken, Where. Filter by `Result = FAIL` to see only what is wrong
+  across the whole tranche. Long location lists are trimmed, pointing at the set's own
+  report for the full text.
+
+From the command line, a folder of pairs or a folder of reports both work:
 
 ```bash
-python multibase_validator/multibase_validator.py FOLDER_OF_PAIRS -o out
+python multibase_validator/multibase_validator.py FOLDER -o out
 ```
 
 ## What it checks
@@ -84,4 +102,4 @@ in the same commit as any change to either file — a test checks that it is in 
 Customer workbooks stay outside GitHub. `tests/private_fixtures.json` holds their
 names, SHA-256 hashes and expected results; set `MBV_PRIVATE_FIXTURES` to a folder
 holding them to run that test. Missing fixtures are reported as skipped, never as
-passed. `tests/test_results_v1.02.txt` is the sanitized run.
+passed. `tests/test_results_v1.03.txt` is the sanitized run.

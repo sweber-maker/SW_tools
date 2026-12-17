@@ -16,12 +16,12 @@ Developer instructions, conversion rules, test results and older versions are un
 
 ## Multibase / SSVL validator
 
-**Version 1.02.** Checks a multibase form against its SSVL submission form: flank and
+**Version 1.03.** Checks a multibase form against its SSVL submission form: flank and
 sequence lengths, the variant context in the final sequence to be delivered, coordinate
 limits, barcode clearance, and the SSVL checkbox / barcode tabs. It writes a Summary tab
 of broken rules and a Multibase tab with the offending cells highlighted.
 
-[**Open the validator in Google Colab**](https://colab.research.google.com/github/sweber-maker/SW_tools/blob/main/multibase_validator/Multibase_Validator.ipynb). Click ▶ once, then drop both forms — or paste a Google Drive folder address to validate a whole tranche into one ZIP. Details: [multibase_validator](multibase_validator/README.md).
+[**Open the validator in Google Colab**](https://colab.research.google.com/github/sweber-maker/SW_tools/blob/main/multibase_validator/Multibase_Validator.ipynb). Click ▶ once, then drop both forms — or paste a Google Drive folder address to validate a whole tranche into one ZIP, with every set consolidated into one workbook. Details: [multibase_validator](multibase_validator/README.md).
 
 ## Oligo flank parser
 

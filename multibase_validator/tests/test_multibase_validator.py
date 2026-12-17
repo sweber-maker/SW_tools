@@ -449,8 +449,111 @@ class BatchTests(unittest.TestCase):
         folder_cell = "".join(notebook["cells"][-1]["source"])
         self.assertIn("drive_folder", folder_cell)
         self.assertIn("drive_download_folder", folder_cell)
-        self.assertIn("validate_batch", folder_cell)
+        self.assertIn("run_folder", folder_cell)
         self.assertIn("authenticate_user", folder_cell)
+
+
+class ConsolidationTests(unittest.TestCase):
+    """One workbook for a tranche: a roll-up tab and every set's rule results."""
+
+    def setUp(self):
+        warnings.simplefilter("ignore")
+        self.folder = Path(__file__).parent / "_cons_tmp"
+        self.folder.mkdir(exist_ok=True)
+        self.written = []
+
+    def tearDown(self):
+        for path in self.folder.iterdir():
+            path.unlink()
+        self.folder.rmdir()
+
+    def make_report(self, gene, break_rule=False):
+        scenario = Scenario()
+        if break_rule:
+            scenario.rows[0][7] = "A" * 19          # M3
+        multibase, form = scenario.files()
+        multibase = multibase_workbook(scenario.rows)
+        name, blob, report = mbv.validate_pair(f"SiteTx_multibase_{gene}.xlsx", multibase,
+                                               f"SiteTx_SVL_form_Tranche2_{gene}.xlsx", form)
+        path = self.folder / name
+        path.write_bytes(blob)
+        self.written.append((name, path))
+        return name, report
+
+    def test_report_workbooks_are_classified_as_reports(self):
+        name, _ = self.make_report("AAA")
+        self.assertEqual(mbv.classify(name, (self.folder / name).read_bytes()), "report")
+
+    def test_reports_are_not_mistaken_for_input_forms(self):
+        self.make_report("AAA")
+        pairs, problems = mbv.pair_folder(self.written)
+        self.assertEqual(pairs, {})
+        self.assertEqual(problems, [])
+
+    def test_uploader_rejects_a_report(self):
+        name, _ = self.make_report("AAA")
+        import base64
+        answer = mbv.Upload().receive_json(
+            "u1", name, 0, 1, base64.b64encode((self.folder / name).read_bytes()).decode(), True)
+        self.assertIn("validation report", answer.get("error", ""))
+
+    def test_read_report_recovers_the_summary(self):
+        name, report = self.make_report("AAA", break_rule=True)
+        record = mbv.read_report(name, (self.folder / name).read_bytes())
+        self.assertEqual(record["set"], "AAA")
+        self.assertEqual(record["multibase"], "SiteTx_multibase_AAA.xlsx")
+        self.assertEqual(len(record["rules"]), 10)
+        by_rule = {entry["rule"]: entry for entry in record["rules"]}
+        self.assertEqual(by_rule["M3"]["result"], "FAIL")
+        self.assertEqual(by_rule["M3"]["broken"], 1)
+        self.assertEqual(by_rule["M1"]["result"], "PASS")
+        self.assertEqual(record["header"]["Variant rows"], report["stats"]["rows"])
+
+    def test_consolidated_workbook_has_both_tabs(self):
+        self.make_report("AAA")
+        self.make_report("BBB", break_rule=True)
+        records, problems = mbv.consolidate_report_files(self.written)
+        self.assertEqual(problems, [])
+        blob = mbv.build_consolidated(records, title="tranche")
+        workbook = openpyxl.load_workbook(io.BytesIO(blob))
+        self.assertEqual(workbook.sheetnames, [mbv.CONSOLIDATED_SHEET, mbv.FINDINGS_SHEET])
+        overview = workbook[mbv.CONSOLIDATED_SHEET]
+        rows = {row[0]: row for row in overview.iter_rows(min_row=4, values_only=True)}
+        self.assertEqual(rows["AAA"][1], "PASS")
+        self.assertEqual(rows["BBB"][1], "FAIL")
+        self.assertEqual(rows["BBB"][2], "M3")
+        self.assertEqual(rows["BBB"][9], 1)           # the M3 column
+        findings = workbook[mbv.FINDINGS_SHEET]
+        self.assertEqual(findings.max_row, 1 + 2 * 10)
+        self.assertEqual(findings["A2"].value, "AAA")
+
+    def test_run_folder_consolidates_a_folder_of_reports(self):
+        self.make_report("AAA")
+        self.make_report("BBB")
+        name, blob, overview = mbv.run_folder(self.written, stem="tranche")
+        self.assertEqual(name, f"tranche_consolidated_v{mbv.VERSION}.xlsx")
+        self.assertIn("Consolidated 2 report(s)", overview)
+        workbook = openpyxl.load_workbook(io.BytesIO(blob))
+        self.assertEqual(workbook[mbv.CONSOLIDATED_SHEET]["A4"].value, "AAA")
+
+    def test_run_folder_validates_a_folder_of_forms(self):
+        scenario = Scenario()
+        multibase, form = scenario.files()
+        for name, data in (("SiteTx_multibase_AAA.xlsx", multibase),
+                           ("SiteTx_SVL_form_Tranche2_AAA.xlsx", form)):
+            path = self.folder / name
+            path.write_bytes(data)
+            self.written.append((name, path))
+        name, blob, overview = mbv.run_folder(self.written, stem="tranche")
+        self.assertTrue(name.endswith(".zip"))
+        import zipfile as zf
+        with zf.ZipFile(io.BytesIO(blob)) as archive:
+            self.assertIn(mbv.consolidated_name("tranche"), archive.namelist())
+
+    def test_run_folder_rejects_an_unrelated_folder(self):
+        (self.folder / "notes.txt").write_text("nothing to see")
+        with self.assertRaises(mbv.ValidationError):
+            mbv.run_folder([("notes.txt", self.folder / "notes.txt")])
 
 
 class PrivateFixtureTests(unittest.TestCase):

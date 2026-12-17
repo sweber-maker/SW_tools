@@ -78,16 +78,18 @@ auth.authenticate_user()
 
 _work = Path("/content/mbv_drive")
 shutil.rmtree(_work, ignore_errors=True)
-_pairs = mbv.drive_download_folder(drive_folder, _work, progress=print)
+_files = mbv.drive_download_folder(drive_folder, _work, progress=print)
 _stem = mbv.drive_folder_name(drive_folder)
-_name, _blob, _results, _problems = mbv.validate_batch(_pairs, progress=print, zip_stem=_stem)
+# Form pairs give the ZIP of reports; a folder of reports from an earlier run
+# gives the consolidated workbook instead.
+_name, _blob, _overview = mbv.run_folder(_files, stem=_stem, progress=print)
 shutil.rmtree(_work, ignore_errors=True)   # keep the copies off the Colab disk
 
-print("\\n" + mbv.batch_overview(_results, _problems))
+print("\\n" + _overview)
 _out = "/content/" + _name
 with open(_out, "wb") as _handle:
     _handle.write(_blob)
-print("\\nZIP: " + _out)
+print("\\nDownloading: " + _out)
 _colab_files.download(_out)
 '''
     nb = {
@@ -120,8 +122,13 @@ _colab_files.download(_out)
                         "the SSVL form whose file name ends the same way "
                         "(`…_multibase_FBXO38.xlsx` with `…_Tranche2_FBXO38.xlsx`), and all "
                         "the reports come back in one ZIP together with "
-                        f"`{mbv.BATCH_SUMMARY_NAME}`, a one-row-per-pair roll-up. Run the "
-                        "cell above first.\n"]},
+                        f"`{mbv.BATCH_SUMMARY_NAME}` and a consolidated workbook "
+                        "(`All sets` - one row per pair; `Rule results` - every set's rule "
+                        "results in one tab).\n",
+                        "\n",
+                        "Point the same cell at a folder of **reports** from an earlier run "
+                        "and it consolidates those instead, without revalidating. Run the "
+                        "cell above first either way.\n"]},
             {"id": "folder", "cell_type": "code", "execution_count": None, "outputs": [],
              "metadata": {"id": "folder", "cellView": "form"},
              "source": folder_code.splitlines(keepends=True)},

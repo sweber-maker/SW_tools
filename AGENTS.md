@@ -12,3 +12,4 @@
 - The row-1, 22-column Sequence intake format is input-only and routes to EC_upload only. Do not add v3.1/v4.2 outputs for it unless the user requests them; retain extra-construct rejection/DNA-fallback policy.
 - Output well positions use 96-well coordinates A1–H12. Convert numeric positions 1–96 in column-major order (1=A1, 2=B1, 8=H1, 9=A2); preserve plate identity.
 - For v4.2 to v3.1, map occupied add-ons to appropriate service cells using exact target dropdown options; preserve ambiguous/unmapped requests and source notes in notes columns.
+- Mirror every tool kept on GitHub, prod or dev, into the Google Drive mirror folder (14PtYy7mc9bKgi7WgDwAyGxn24RZuZGLl): one subfolder per tool named as in the repository, holding the Colab notebook with its version in the file name, plus that tool's README.md and CHANGELOG.md. Update the mirror in the same turn as the GitHub change.

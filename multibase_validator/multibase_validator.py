@@ -29,6 +29,7 @@ Output: ``<multibase stem>_validated_v<VERSION>.xlsx`` with a Summary tab and a
 Multibase tab holding every input row with the offending cells highlighted.
 """
 import base64
+import csv
 import html
 import io
 import re
@@ -36,8 +37,9 @@ import zipfile
 from collections import Counter, defaultdict
 from pathlib import Path
 
-VERSION = "1.01"
+VERSION = "1.02"
 SUFFIX = "_validated_v" + VERSION
+BATCH_SUMMARY_NAME = "batch_summary_v" + VERSION + ".csv"
 
 MIN_FLANK_BP = 10
 MAX_WT_BP = 18
@@ -737,6 +739,137 @@ def summary_text(report):
     return "\n".join(lines)
 
 
+def pair_key(name):
+    """The token both halves of a pair share: the last word of the file name.
+
+    SiteTx_multibase_FBXO38.xlsx and SiteTx_SVL_form_multibase_Tranche2_FBXO38.xlsx
+    both key on FBXO38.
+    """
+    return Path(name).stem.split("_")[-1].strip().upper()
+
+
+def pair_folder(files):
+    """Sort (name, path) pairs into {key: {'multibase': …, 'ssvl': …}} plus leftovers.
+
+    Each file is classified by its tabs, so a name that does not say which form it
+    is still lands in the right slot. Returns (pairs, problems) with pairs sorted
+    by key; problems lists keys that did not come out as exactly one of each.
+    """
+    groups = defaultdict(dict)
+    problems = []
+    for name, path in files:
+        if Path(name).suffix.lower() not in EXCEL_EXTENSIONS:
+            continue
+        try:
+            kind = classify(name, Path(path).read_bytes())
+        except ValidationError as exc:
+            problems.append(f"{name}: {exc}")
+            continue
+        key = pair_key(name)
+        if kind in groups[key]:
+            problems.append(f"{key}: more than one {kind} form "
+                            f"({groups[key][kind][0]} and {name}); using the first.")
+            continue
+        groups[key][kind] = (name, path)
+    pairs, ordered = {}, sorted(groups)
+    for key in ordered:
+        group = groups[key]
+        if "multibase" in group and "ssvl" in group:
+            pairs[key] = group
+        else:
+            missing = "SSVL form" if "ssvl" not in group else "multibase form"
+            have = next(iter(group.values()))[0]
+            problems.append(f"{key}: no {missing} to go with {have}.")
+    return pairs, problems
+
+
+def batch_summary_rows(results):
+    """One row per pair for the batch summary CSV."""
+    header = (["Set", "Multibase form", "SSVL form", "Result", "Variant rows",
+               "Unique start/end pairs", "Ticked boxes", "Rows highlighted"]
+              + list(MULTIBASE_RULES + SSVL_RULES) + ["Report"])
+    rows = [header]
+    for key, entry in results:
+        if entry.get("error"):
+            rows.append([key, entry.get("multibase", ""), entry.get("ssvl", ""),
+                         "ERROR: " + entry["error"]] + [""] * (len(header) - 4))
+            continue
+        report, stats = entry["report"], entry["report"]["stats"]
+        broken = [rule for rule in MULTIBASE_RULES + SSVL_RULES
+                  if report["violations"][rule]]
+        rows.append([key, entry["multibase"], entry["ssvl"],
+                     "FAIL: " + ", ".join(broken) if broken else "PASS",
+                     stats["rows"], stats["pairs"], stats["checked"], stats["flagged_rows"]]
+                    + [len(report["violations"][rule]) for rule in MULTIBASE_RULES + SSVL_RULES]
+                    + [entry["report_name"]])
+    return rows
+
+
+def validate_batch(files, progress=None, zip_stem="multibase_SSVL"):
+    """Validate every pair in `files` (a list of (name, path)) into one ZIP.
+
+    Returns (zip_name, zip_bytes, results, problems). Each pair is read, validated
+    and released before the next one starts, so a folder of large forms does not
+    have to fit in memory at once.
+    """
+    say = progress or (lambda message: None)
+    pairs, problems = pair_folder(files)
+    for problem in problems:
+        say("! " + problem)
+    results = []
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        for index, (key, group) in enumerate(pairs.items(), start=1):
+            multibase_name, multibase_path = group["multibase"]
+            ssvl_name, ssvl_path = group["ssvl"]
+            say(f"[{index}/{len(pairs)}] {key}: {multibase_name} + {ssvl_name}")
+            try:
+                report_name, blob, report = validate_pair(
+                    multibase_name, Path(multibase_path).read_bytes(),
+                    ssvl_name, Path(ssvl_path).read_bytes())
+            except Exception as exc:  # one bad pair must not stop the whole run
+                message = (str(exc) if isinstance(exc, ValidationError)
+                           else f"{type(exc).__name__}: {exc}")
+                say(f"    ERROR - {message}")
+                results.append((key, {"error": message, "multibase": multibase_name,
+                                      "ssvl": ssvl_name}))
+                continue
+            archive.writestr(report_name, blob)
+            results.append((key, {"report": report, "report_name": report_name,
+                                  "multibase": multibase_name, "ssvl": ssvl_name}))
+            say("    " + summary_text(report).replace("\n", "\n    "))
+        rows = batch_summary_rows(results)
+        text = io.StringIO()
+        csv.writer(text, lineterminator="\n").writerows(rows)
+        archive.writestr(BATCH_SUMMARY_NAME, text.getvalue())
+        if problems:
+            archive.writestr("unpaired_files.txt", "\n".join(problems) + "\n")
+    return f"{zip_stem}{SUFFIX}.zip", buffer.getvalue(), results, problems
+
+
+def batch_overview(results, problems):
+    """A short plain-text roll-up of a batch run."""
+    done = [entry for _, entry in results if not entry.get("error")]
+    failed = [(key, entry) for key, entry in results if entry.get("error")]
+    clean = [entry for entry in done
+             if not any(entry["report"]["violations"][rule]
+                        for rule in MULTIBASE_RULES + SSVL_RULES)]
+    lines = [f"{len(done)} pair(s) validated, {len(clean)} with every rule passing."]
+    for key, entry in results:
+        if entry.get("error"):
+            lines.append(f"  {key}: ERROR - {entry['error']}")
+            continue
+        broken = [f"{rule} ({len(entry['report']['violations'][rule])})"
+                  for rule in MULTIBASE_RULES + SSVL_RULES
+                  if entry["report"]["violations"][rule]]
+        lines.append(f"  {key}: " + ("PASS" if not broken else "broken " + ", ".join(broken)))
+    if failed:
+        lines.append(f"{len(failed)} pair(s) could not be validated.")
+    for problem in problems:
+        lines.append("  ! " + problem)
+    return "\n".join(lines)
+
+
 def validate_pair(multibase_name, multibase_data, ssvl_name, ssvl_data):
     """Read both workbooks, run the rules, and return (filename, bytes, report)."""
     report = validate(read_multibase(multibase_name, multibase_data),
@@ -802,12 +935,100 @@ class Upload:
             return {"error": type(exc).__name__ + ": " + str(exc)}
 
 
+# ----------------------------------------------------------------- Google Drive
+
+DRIVE_ID_PATTERN = re.compile(r"[-\w]{25,}")
+
+
+def drive_folder_id(reference):
+    """The folder id inside a Drive link, or the reference itself if it is an id."""
+    text = str(reference).strip().strip("/")
+    match = DRIVE_ID_PATTERN.search(text.split("?")[0])
+    if not match:
+        raise ValidationError(
+            "That does not look like a Google Drive folder link or id. Paste the folder's "
+            "address, e.g. https://drive.google.com/drive/folders/1yWPq...")
+    return match.group(0)
+
+
+def drive_download_folder(reference, destination, progress=None, service=None):
+    """Download every .xlsx in a Drive folder to `destination`. Colab only.
+
+    Returns [(name, path)] ready for validate_batch. Needs an authenticated Colab
+    session: `from google.colab import auth; auth.authenticate_user()`.
+    """
+    from googleapiclient.discovery import build
+    from googleapiclient.http import MediaIoBaseDownload
+
+    say = progress or (lambda message: None)
+    service = service or build("drive", "v3")
+    folder = drive_folder_id(reference)
+    destination = Path(destination)
+    destination.mkdir(parents=True, exist_ok=True)
+    listing, token = [], None
+    while True:
+        answer = service.files().list(
+            q=f"'{folder}' in parents and trashed = false",
+            fields="nextPageToken, files(id, name, size)", pageSize=1000, pageToken=token,
+            supportsAllDrives=True, includeItemsFromAllDrives=True).execute()
+        listing.extend(answer.get("files", []))
+        token = answer.get("nextPageToken")
+        if not token:
+            break
+    wanted = sorted((item for item in listing
+                     if Path(item["name"]).suffix.lower() in EXCEL_EXTENSIONS),
+                    key=lambda item: item["name"])
+    if not wanted:
+        raise ValidationError(
+            "That Drive folder holds no .xlsx files. Check the link, and that the "
+            "account running this notebook can open the folder.")
+    say(f"Downloading {len(wanted)} file(s) from Drive…")
+    files = []
+    for index, item in enumerate(wanted, start=1):
+        path = destination / item["name"]
+        request = service.files().get_media(fileId=item["id"], supportsAllDrives=True)
+        with open(path, "wb") as handle:
+            downloader = MediaIoBaseDownload(handle, request, chunksize=8 * 1024 * 1024)
+            done = False
+            while not done:
+                _, done = downloader.next_chunk()
+        say(f"  [{index}/{len(wanted)}] {item['name']}")
+        files.append((item["name"], path))
+    return files
+
+
+def drive_folder_name(reference, service=None):
+    """The folder's own name, used to name the ZIP."""
+    from googleapiclient.discovery import build
+    service = service or build("drive", "v3")
+    answer = service.files().get(fileId=drive_folder_id(reference), fields="name",
+                                 supportsAllDrives=True).execute()
+    return re.sub(r"[^\w.-]+", "_", answer.get("name", "drive_folder")).strip("_")
+
+
 def main(argv=None):
     import argparse
     parser = argparse.ArgumentParser(description=f"Multibase / SSVL validator {VERSION}")
-    parser.add_argument("inputs", nargs="+", help="the multibase form and the SSVL form")
+    parser.add_argument("inputs", nargs="+",
+                        help="one multibase form and one SSVL form, or a folder of pairs")
     parser.add_argument("-o", "--out", default=".")
     args = parser.parse_args(argv)
+    destination = Path(args.out)
+    destination.mkdir(parents=True, exist_ok=True)
+
+    folders = [Path(item) for item in args.inputs if Path(item).is_dir()]
+    if folders:
+        if len(folders) != len(args.inputs):
+            raise SystemExit("Give either a folder of pairs or two files, not both.")
+        files = [(path.name, path) for folder in folders
+                 for path in sorted(folder.iterdir()) if path.is_file()]
+        stem = folders[0].resolve().name if len(folders) == 1 else "multibase_SSVL"
+        name, blob, results, problems = validate_batch(files, progress=print, zip_stem=stem)
+        (destination / name).write_bytes(blob)
+        print(batch_overview(results, problems))
+        print(f"Wrote {destination / name}")
+        return 1 if any(entry.get("error") for _, entry in results) else 0
+
     held = {}
     for path in map(Path, args.inputs):
         data = path.read_bytes()
@@ -816,8 +1037,6 @@ def main(argv=None):
     if missing:
         raise SystemExit(f"Missing the {', '.join(sorted(missing))} form.")
     filename, blob, report = validate_pair(*held["multibase"], *held["ssvl"])
-    destination = Path(args.out)
-    destination.mkdir(parents=True, exist_ok=True)
     (destination / filename).write_bytes(blob)
     print(summary_text(report))
     print(f"Wrote {destination / filename}")

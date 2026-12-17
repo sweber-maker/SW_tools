@@ -1,3 +1,11 @@
+test_drive_folder_id_from_link_or_id (test_drive_folder_id_from_link_or_id) ... ok
+test_notebook_has_the_drive_folder_cell (test_notebook_has_the_drive_folder_cell) ... ok
+test_pair_folder_matches_both_halves (test_pair_folder_matches_both_halves) ... ok
+test_pair_folder_reports_an_unmatched_file (test_pair_folder_reports_an_unmatched_file) ... ok
+test_pair_key_uses_the_last_word (test_pair_key_uses_the_last_word) ... ok
+test_unpaired_files_are_listed_in_the_zip (test_unpaired_files_are_listed_in_the_zip) ... ok
+test_validate_batch_keeps_going_after_a_bad_pair (test_validate_batch_keeps_going_after_a_bad_pair) ... ok
+test_validate_batch_zips_a_report_per_pair (test_validate_batch_zips_a_report_per_pair) ... ok
 test_private_fixtures (test_private_fixtures) ... ok
 test_chunked_upload_pairs_both_forms (test_chunked_upload_pairs_both_forms) ... ok
 test_chunked_upload_reports_errors (test_chunked_upload_reports_errors) ... ok
@@ -25,10 +33,10 @@ test_s2_is_skipped_when_barcodes_are_not_requested (test_multibase_validator.Val
 test_summary_text_lists_broken_rules (test_summary_text_lists_broken_rules) ... ok
 
 ----------------------------------------------------------------------
-Ran 25 tests in 16.784s
+Ran 33 tests in 16.147s
 
 OK
 
-Run on 2026-12-16 with MBV_PRIVATE_FIXTURES pointing at the customer
+Run on 2026-12-17 with MBV_PRIVATE_FIXTURES pointing at the customer
 workbooks catalogued in private_fixtures.json (SiteTx FBXO38 multibase + SSVL).
 Those workbooks are not in this repository.

@@ -337,6 +337,122 @@ class ValidatorTests(unittest.TestCase):
         self.assertEqual(notebook["metadata"]["sw_tools"]["version"], mbv.VERSION)
 
 
+class BatchTests(unittest.TestCase):
+    """Folder mode: pairing by file name, one ZIP, one summary row per pair."""
+
+    def setUp(self):
+        warnings.simplefilter("ignore")
+        self.folder = Path(__file__).parent / "_batch_tmp"
+        self.folder.mkdir(exist_ok=True)
+        self.written = []
+
+    def tearDown(self):
+        for path in self.folder.iterdir():
+            path.unlink()
+        self.folder.rmdir()
+
+    def write(self, name, data):
+        path = self.folder / name
+        path.write_bytes(data)
+        self.written.append((name, path))
+        return path
+
+    def add_set(self, gene, **ssvl):
+        scenario = Scenario()
+        multibase, form = scenario.files(**ssvl)
+        self.write(f"SiteTx_multibase_{gene}.xlsx", multibase)
+        self.write(f"SiteTx_SVL_form_multibase_Tranche2_{gene}.xlsx", form)
+        return scenario
+
+    def test_pair_key_uses_the_last_word(self):
+        self.assertEqual(mbv.pair_key("SiteTx_multibase_FBXO38.xlsx"), "FBXO38")
+        self.assertEqual(mbv.pair_key("SiteTx_SVL_form_multibase_Tranche2_FBXO38.xlsx"),
+                         "FBXO38")
+        self.assertEqual(mbv.pair_key("plain.xlsx"), "PLAIN")
+
+    def test_pair_folder_matches_both_halves(self):
+        self.add_set("AAA")
+        self.add_set("BBB")
+        pairs, problems = mbv.pair_folder(self.written)
+        self.assertEqual(sorted(pairs), ["AAA", "BBB"])
+        self.assertEqual(problems, [])
+        self.assertIn("multibase", pairs["AAA"])
+        self.assertIn("ssvl", pairs["AAA"])
+
+    def test_pair_folder_reports_an_unmatched_file(self):
+        self.add_set("AAA")
+        scenario = Scenario()
+        self.write("SiteTx_multibase_LONELY.xlsx", scenario.files()[0])
+        pairs, problems = mbv.pair_folder(self.written)
+        self.assertEqual(sorted(pairs), ["AAA"])
+        self.assertEqual(len(problems), 1)
+        self.assertIn("LONELY", problems[0])
+        self.assertIn("no SSVL form", problems[0])
+
+    def test_validate_batch_zips_a_report_per_pair(self):
+        self.add_set("AAA")
+        broken_set = self.add_set("BBB")
+        # Break one rule in the BBB multibase form and rewrite it.
+        broken_set.rows[0][7] = "A" * 19
+        (self.folder / "SiteTx_multibase_BBB.xlsx").write_bytes(
+            multibase_workbook(broken_set.rows))
+        name, blob, results, problems = mbv.validate_batch(self.written, zip_stem="tranche")
+        self.assertEqual(name, f"tranche{mbv.SUFFIX}.zip")
+        import zipfile as zf
+        with zf.ZipFile(io.BytesIO(blob)) as archive:
+            names = archive.namelist()
+            summary = archive.read(mbv.BATCH_SUMMARY_NAME).decode()
+        self.assertIn(f"SiteTx_multibase_AAA{mbv.SUFFIX}.xlsx", names)
+        self.assertIn(f"SiteTx_multibase_BBB{mbv.SUFFIX}.xlsx", names)
+        self.assertNotIn("unpaired_files.txt", names)
+        self.assertEqual(len(results), 2)
+        rows = [line.split(",") for line in summary.strip().splitlines()]
+        self.assertEqual(rows[0][0], "Set")
+        self.assertEqual(rows[1][0], "AAA")
+        self.assertEqual(rows[1][3], "PASS")
+        self.assertIn("M3", summary)
+
+    def test_validate_batch_keeps_going_after_a_bad_pair(self):
+        self.add_set("AAA")
+        scenario = Scenario()
+        self.write("SiteTx_multibase_BAD.xlsx", scenario.files()[0])
+        self.write("SiteTx_SVL_form_multibase_Tranche2_BAD.xlsx",
+                   ssvl_workbook(scenario.orf, "", 3))   # no final sequence
+        name, blob, results, problems = mbv.validate_batch(self.written)
+        outcomes = dict(results)
+        self.assertNotIn("error", outcomes["AAA"])
+        self.assertIn("FINAL SEQUENCE", outcomes["BAD"]["error"])
+        overview = mbv.batch_overview(results, problems)
+        self.assertIn("AAA: PASS", overview)
+        self.assertIn("BAD: ERROR", overview)
+
+    def test_unpaired_files_are_listed_in_the_zip(self):
+        self.add_set("AAA")
+        self.write("SiteTx_multibase_LONELY.xlsx", Scenario().files()[0])
+        name, blob, results, problems = mbv.validate_batch(self.written)
+        import zipfile as zf
+        with zf.ZipFile(io.BytesIO(blob)) as archive:
+            self.assertIn("LONELY", archive.read("unpaired_files.txt").decode())
+
+    def test_drive_folder_id_from_link_or_id(self):
+        folder = "1yWPqeE5c2Jemd-Ut-zGiMcj26QPw9ny8"
+        self.assertEqual(mbv.drive_folder_id(folder), folder)
+        self.assertEqual(
+            mbv.drive_folder_id(f"https://drive.google.com/drive/u/0/folders/{folder}"), folder)
+        self.assertEqual(mbv.drive_folder_id(f"https://drive.google.com/drive/folders/{folder}?usp=sharing"),
+                         folder)
+        with self.assertRaises(mbv.ValidationError):
+            mbv.drive_folder_id("not a folder")
+
+    def test_notebook_has_the_drive_folder_cell(self):
+        notebook = json.loads((ROOT / "Multibase_Validator.ipynb").read_text())
+        folder_cell = "".join(notebook["cells"][-1]["source"])
+        self.assertIn("drive_folder", folder_cell)
+        self.assertIn("drive_download_folder", folder_cell)
+        self.assertIn("validate_batch", folder_cell)
+        self.assertIn("authenticate_user", folder_cell)
+
+
 class PrivateFixtureTests(unittest.TestCase):
     """Checks against customer workbooks held outside GitHub."""
 

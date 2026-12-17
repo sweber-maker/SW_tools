@@ -1,5 +1,19 @@
 # Changelog - multibase / SSVL validator
 
+## 1.02 - 2026-12-17
+
+* Folder mode: validate a whole tranche in one run instead of uploading each pair.
+  Files are paired on the last word of the file name and classified by their tabs, so
+  either form can be named either way round. Every report comes back in one ZIP with
+  `batch_summary_v1.02.csv` (a row per pair: PASS/FAIL, row and checkbox counts, and a
+  count for each of the ten rules) and, when something is unmatched,
+  `unpaired_files.txt`. A pair that cannot be read is recorded as an error and the run
+  carries on.
+* The notebook has a second cell that takes a Google Drive folder address, downloads
+  the folder, validates it and downloads the ZIP; the copies are removed from the Colab
+  disk afterwards.
+* The command line now accepts a folder of pairs as well as two files.
+
 ## 1.01 - 2026-12-16
 
 First release.

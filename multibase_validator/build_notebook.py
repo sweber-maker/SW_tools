@@ -59,6 +59,37 @@ display(HTML(UPLOAD_HTML.replace("__HOST_ID__", _host)
              .replace("__CALLBACK_UPLOAD__", _host + ".upload")
              .replace("__VERSION__", mbv.VERSION).replace("__ACCEPT__", "{accept}")))
 '''
+    folder_code = '''# @title ▶ Validate a whole Google Drive folder { display-mode: "form" }
+# Paste the folder's address, run this cell, and allow access when Colab asks.
+# Every multibase form is paired with the SSVL form whose file name ends the same way.
+drive_folder = ""  # @param {type:"string"}
+
+import shutil
+from pathlib import Path
+
+if "mbv" not in dir():
+    raise SystemExit("Run the cell above first (it loads the validator).")
+if not drive_folder.strip():
+    raise SystemExit("Paste the Drive folder's address into the drive_folder box, "
+                     "then run this cell again.")
+
+from google.colab import auth, files as _colab_files
+auth.authenticate_user()
+
+_work = Path("/content/mbv_drive")
+shutil.rmtree(_work, ignore_errors=True)
+_pairs = mbv.drive_download_folder(drive_folder, _work, progress=print)
+_stem = mbv.drive_folder_name(drive_folder)
+_name, _blob, _results, _problems = mbv.validate_batch(_pairs, progress=print, zip_stem=_stem)
+shutil.rmtree(_work, ignore_errors=True)   # keep the copies off the Colab disk
+
+print("\\n" + mbv.batch_overview(_results, _problems))
+_out = "/content/" + _name
+with open(_out, "wb") as _handle:
+    _handle.write(_blob)
+print("\\nZIP: " + _out)
+_colab_files.download(_out)
+'''
     nb = {
         "nbformat": 4,
         "nbformat_minor": 5,
@@ -81,6 +112,19 @@ display(HTML(UPLOAD_HTML.replace("__HOST_ID__", _host)
             {"id": "validator", "cell_type": "code", "execution_count": None, "outputs": [],
              "metadata": {"id": "validator", "cellView": "form", "tags": ["hide-input"]},
              "source": code.splitlines(keepends=True)},
+            {"id": "folder-intro", "cell_type": "markdown", "metadata": {"id": "folder-intro"},
+             "source": ["## Or validate a whole Google Drive folder\n",
+                        "\n",
+                        "For a tranche of pairs, skip the uploads: paste the folder's "
+                        "address below and run the cell. Each multibase form is paired with "
+                        "the SSVL form whose file name ends the same way "
+                        "(`…_multibase_FBXO38.xlsx` with `…_Tranche2_FBXO38.xlsx`), and all "
+                        "the reports come back in one ZIP together with "
+                        f"`{mbv.BATCH_SUMMARY_NAME}`, a one-row-per-pair roll-up. Run the "
+                        "cell above first.\n"]},
+            {"id": "folder", "cell_type": "code", "execution_count": None, "outputs": [],
+             "metadata": {"id": "folder", "cellView": "form"},
+             "source": folder_code.splitlines(keepends=True)},
         ],
     }
     (HERE / "Multibase_Validator.ipynb").write_text(json.dumps(nb, indent=1, ensure_ascii=False) + "\n")

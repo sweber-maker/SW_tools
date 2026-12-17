@@ -1,12 +1,30 @@
 # Multibase / SSVL validator
 
-**Version 1.01.** Checks a *multibase* form against its *SSVL* (site saturation variant
+**Version 1.02.** Checks a *multibase* form against its *SSVL* (site saturation variant
 library) submission form and writes an Excel report.
 
 [**Open in Google Colab**](https://colab.research.google.com/github/sweber-maker/SW_tools/blob/main/multibase_validator/Multibase_Validator.ipynb)
 — click ▶ once, then drop both forms (together or one after the other; each is
 recognised automatically). The report downloads as
-`<multibase filename stem>_validated_v1.01.xlsx`.
+`<multibase filename stem>_validated_v1.02.xlsx`.
+
+## A whole Drive folder at once
+
+The second cell of the notebook takes a Google Drive folder address instead of uploads.
+It downloads every `.xlsx` in the folder, pairs each multibase form with the SSVL form
+whose file name ends the same way (`SiteTx_multibase_FBXO38.xlsx` with
+`SiteTx_SVL_form_multibase_Tranche2_FBXO38.xlsx` — both key on `FBXO38`), validates each
+pair, and downloads one ZIP holding every report plus `batch_summary_v1.02.csv`, a
+row per pair with its PASS/FAIL and a count for each rule. Files with no partner are
+listed in `unpaired_files.txt` inside the ZIP, and a pair that cannot be read is
+recorded as an error without stopping the run. The downloaded copies are deleted from
+the Colab disk once the ZIP is built.
+
+The same thing from the command line:
+
+```bash
+python multibase_validator/multibase_validator.py FOLDER_OF_PAIRS -o out
+```
 
 ## What it checks
 
@@ -66,4 +84,4 @@ in the same commit as any change to either file — a test checks that it is in 
 Customer workbooks stay outside GitHub. `tests/private_fixtures.json` holds their
 names, SHA-256 hashes and expected results; set `MBV_PRIVATE_FIXTURES` to a folder
 holding them to run that test. Missing fixtures are reported as skipped, never as
-passed. `tests/test_results_v1.01.txt` is the sanitized run.
+passed. `tests/test_results_v1.02.txt` is the sanitized run.

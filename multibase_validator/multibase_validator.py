@@ -30,14 +30,17 @@ Multibase tab holding every input row with the offending cells highlighted.
 """
 import base64
 import csv
+import gc
 import html
 import io
 import re
+import shutil
+import tempfile
 import zipfile
 from collections import Counter, defaultdict
 from pathlib import Path
 
-VERSION = "1.03"
+VERSION = "1.04"
 SUFFIX = "_validated_v" + VERSION
 BATCH_SUMMARY_NAME = "batch_summary_v" + VERSION + ".csv"
 
@@ -995,90 +998,168 @@ def pair_folder(files):
     return pairs, problems
 
 
-def batch_summary_rows(results):
-    """One row per pair for the batch summary CSV."""
+def batch_summary_rows(records):
+    """One row per set for the batch summary CSV, from consolidated records."""
+    rules_in_order = list(MULTIBASE_RULES + SSVL_RULES)
     header = (["Set", "Multibase form", "SSVL form", "Result", "Variant rows",
                "Unique start/end pairs", "Ticked boxes", "Rows highlighted"]
-              + list(MULTIBASE_RULES + SSVL_RULES) + ["Report"])
+              + rules_in_order + ["Report"])
     rows = [header]
-    for key, entry in results:
-        if entry.get("error"):
-            rows.append([key, entry.get("multibase", ""), entry.get("ssvl", ""),
-                         "ERROR: " + entry["error"]] + [""] * (len(header) - 4))
+    for record in records:
+        if record.get("error"):
+            rows.append([record["set"], record.get("multibase", ""), record.get("ssvl", ""),
+                         "ERROR: " + record["error"]] + [""] * (len(header) - 4))
             continue
-        report, stats = entry["report"], entry["report"]["stats"]
-        broken = [rule for rule in MULTIBASE_RULES + SSVL_RULES
-                  if report["violations"][rule]]
-        rows.append([key, entry["multibase"], entry["ssvl"],
+        by_rule = {entry["rule"]: entry for entry in record["rules"]}
+        broken = [rule for rule in rules_in_order
+                  if by_rule.get(rule, {}).get("result") == "FAIL"]
+        rows.append([record["set"], record["multibase"], record["ssvl"],
                      "FAIL: " + ", ".join(broken) if broken else "PASS",
-                     stats["rows"], stats["pairs"], stats["checked"], stats["flagged_rows"]]
-                    + [len(report["violations"][rule]) for rule in MULTIBASE_RULES + SSVL_RULES]
-                    + [entry["report_name"]])
+                     record["header"].get("Variant rows"),
+                     record["header"].get("Unique start/end pairs"),
+                     record["header"].get("Ticked 'Include site?' boxes"),
+                     record["header"].get("Multibase rows with a broken rule")]
+                    + [by_rule.get(rule, {}).get("broken", "") for rule in rules_in_order]
+                    + [record["report"]])
     return rows
 
 
-def validate_batch(files, progress=None, zip_stem="multibase_SSVL"):
+def batch_overview(records, problems=()):
+    """A short plain-text roll-up of a batch run."""
+    done = [record for record in records if not record.get("error")]
+    failed = [record for record in records if record.get("error")]
+    clean = [record for record in done
+             if all(entry["result"] == "PASS" for entry in record["rules"])]
+    lines = [f"{len(done)} set(s) validated, {len(clean)} with every rule passing."]
+    for record in records:
+        if record.get("error"):
+            lines.append(f"  {record['set']}: ERROR - {record['error']}")
+            continue
+        broken = [f"{entry['rule']} ({entry['broken']})" for entry in record["rules"]
+                  if entry["result"] == "FAIL"]
+        lines.append(f"  {record['set']}: " + ("PASS" if not broken
+                                               else "broken " + ", ".join(broken)))
+    if failed:
+        lines.append(f"{len(failed)} set(s) could not be validated.")
+    for problem in problems:
+        lines.append("  ! " + problem)
+    return "\n".join(lines)
+
+
+def validate_batch(files, progress=None, zip_stem="multibase_SSVL", workdir=None):
     """Validate every pair in `files` (a list of (name, path)) into one ZIP.
 
-    Returns (zip_name, zip_bytes, results, problems). Each pair is read, validated
-    and released before the next one starts, so a folder of large forms does not
-    have to fit in memory at once.
+    Returns (zip_name, zip_path, results, problems).
+
+    Each report is written to `workdir` as soon as it is made and the ZIP is built
+    from those files at the end, so a run that is cut short (a closed tab, a
+    restarted kernel) keeps everything it had finished: run it again on the same
+    workdir and it picks up where it stopped. Nothing but one pair's workbooks is
+    held in memory at a time.
     """
     say = progress or (lambda message: None)
     pairs, problems = pair_folder(files)
+    say(f"Paired {len(pairs)} set(s) from {len(files)} file(s).")
     for problem in problems:
         say("! " + problem)
-    results = []
-    buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
-        for index, (key, group) in enumerate(pairs.items(), start=1):
-            multibase_name, multibase_path = group["multibase"]
-            ssvl_name, ssvl_path = group["ssvl"]
-            say(f"[{index}/{len(pairs)}] {key}: {multibase_name} + {ssvl_name}")
-            try:
-                report_name, blob, report = validate_pair(
-                    multibase_name, Path(multibase_path).read_bytes(),
-                    ssvl_name, Path(ssvl_path).read_bytes())
-            except Exception as exc:  # one bad pair must not stop the whole run
-                message = (str(exc) if isinstance(exc, ValidationError)
-                           else f"{type(exc).__name__}: {exc}")
-                say(f"    ERROR - {message}")
-                results.append((key, {"error": message, "multibase": multibase_name,
-                                      "ssvl": ssvl_name}))
-                continue
-            archive.writestr(report_name, blob)
-            results.append((key, {"report": report, "report_name": report_name,
-                                  "multibase": multibase_name, "ssvl": ssvl_name}))
-            say("    " + summary_text(report).replace("\n", "\n    "))
-        records = [report_record(key, entry["report"], entry["report_name"])
-                   if not entry.get("error")
-                   else {"set": key, "error": entry["error"], "multibase": entry["multibase"],
-                         "ssvl": entry["ssvl"], "report": "", "header": {}, "rules": []}
-                   for key, entry in results]
-        if records:
+    if not pairs:
+        raise ValidationError("No multibase / SSVL pairs were found in that folder.")
+
+    workdir = Path(workdir or Path(tempfile.mkdtemp(prefix="mbv_reports_")))
+    workdir.mkdir(parents=True, exist_ok=True)
+    results, done = [], 0
+    for index, (key, group) in enumerate(pairs.items(), start=1):
+        multibase_name, multibase_path = group["multibase"]
+        ssvl_name, ssvl_path = group["ssvl"]
+        target = workdir / output_name(multibase_name)
+        say(f"[{index}/{len(pairs)}] {key}: {multibase_name} + {ssvl_name}")
+        if target.exists() and target.stat().st_size:
+            done += 1
+            say(f"    already done in an earlier run - keeping {target.name}")
+            results.append((key, {"report_name": target.name, "multibase": multibase_name,
+                                  "ssvl": ssvl_name}))
+            continue
+        try:
+            report_name, blob, report = validate_pair(
+                multibase_name, Path(multibase_path).read_bytes(),
+                ssvl_name, Path(ssvl_path).read_bytes())
+            target.write_bytes(blob)
+        except Exception as exc:  # one bad pair must not stop the whole run
+            message = (str(exc) if isinstance(exc, ValidationError)
+                       else f"{type(exc).__name__}: {exc}")
+            say(f"    ERROR - {message}")
+            results.append((key, {"error": message, "multibase": multibase_name,
+                                  "ssvl": ssvl_name}))
+            continue
+        done += 1
+        results.append((key, {"report_name": report_name, "multibase": multibase_name,
+                              "ssvl": ssvl_name}))
+        say("    " + summary_text(report).replace("\n", "\n    "))
+        del report, blob
+        gc.collect()
+    say(f"{done}/{len(pairs)} report(s) written to {workdir}.")
+
+    # Consolidate from the reports on disk, so a resumed run covers every set.
+    written = [(entry["report_name"], workdir / entry["report_name"])
+               for _, entry in results if not entry.get("error")]
+    records, read_problems = consolidate_report_files(written, title=zip_stem)
+    by_set = {record["set"]: record for record in records}
+    for key, entry in results:
+        if entry.get("error"):
+            by_set[key] = {"set": key, "error": entry["error"], "report": "",
+                           "multibase": entry["multibase"], "ssvl": entry["ssvl"],
+                           "header": {}, "rules": []}
+    ordered = [by_set[key] for key in sorted(by_set)]
+    problems.extend(read_problems)
+
+    zip_name = f"{zip_stem}{SUFFIX}.zip"
+    zip_path = workdir.parent / zip_name
+    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name, path in written:
+            archive.write(path, name)
+        if ordered:
             archive.writestr(consolidated_name(zip_stem),
-                             build_consolidated(records, title=zip_stem))
-        rows = batch_summary_rows(results)
+                             build_consolidated(ordered, title=zip_stem))
         text = io.StringIO()
-        csv.writer(text, lineterminator="\n").writerows(rows)
+        csv.writer(text, lineterminator="\n").writerows(batch_summary_rows(ordered))
         archive.writestr(BATCH_SUMMARY_NAME, text.getvalue())
         if problems:
             archive.writestr("unpaired_files.txt", "\n".join(problems) + "\n")
-    return f"{zip_stem}{SUFFIX}.zip", buffer.getvalue(), results, problems
+    with zipfile.ZipFile(zip_path) as archive:   # never hand back an archive that will not open
+        broken_entry = archive.testzip()
+        if broken_entry:
+            raise ValidationError(f"The ZIP did not come out intact ({broken_entry}).")
+        say(f"ZIP holds {len(archive.namelist())} file(s), "
+            f"{zip_path.stat().st_size // 1024} KB.")
+    return zip_name, zip_path, results, problems
 
 
-def run_folder(files, stem="multibase_SSVL", progress=None):
+def run_folder(files, stem="multibase_SSVL", progress=None, workdir=None):
     """Validate a folder of form pairs, or consolidate a folder of reports.
 
-    Returns (name, bytes, overview). A folder holding form pairs gives the ZIP of
+    Returns (name, path, overview). A folder holding form pairs gives the ZIP of
     reports; a folder holding reports from an earlier run gives the consolidated
-    workbook, so the same control serves both.
+    workbook, so the same control serves both. The result is handed back as a file
+    on disk, never as one large value, so delivering it cannot truncate it.
     """
     say = progress or (lambda message: None)
+    workdir = Path(workdir or tempfile.mkdtemp(prefix="mbv_out_"))
+    workdir.mkdir(parents=True, exist_ok=True)
     pairs, _ = pair_folder(files)
     if pairs:
-        name, blob, results, problems = validate_batch(files, progress=say, zip_stem=stem)
-        return name, blob, batch_overview(results, problems)
+        name, path, results, problems = validate_batch(
+            files, progress=say, zip_stem=stem, workdir=workdir / "reports")
+        records, _ = consolidate_report_files(
+            [(entry["report_name"], workdir / "reports" / entry["report_name"])
+             for _, entry in results if not entry.get("error")], title=stem)
+        for key, entry in results:
+            if entry.get("error"):
+                records.append({"set": key, "error": entry["error"], "report": "",
+                                "multibase": entry["multibase"], "ssvl": entry["ssvl"],
+                                "header": {}, "rules": []})
+        records.sort(key=lambda record: record["set"])
+        return name, path, batch_overview(records, problems)
+
     records, problems = consolidate_report_files(files, title=stem, progress=say)
     if not records:
         raise ValidationError(
@@ -1089,31 +1170,9 @@ def run_folder(files, stem="multibase_SSVL", progress=None):
     overview = [f"Consolidated {len(records)} report(s); "
                 f"{len(records) - len(broken)} with every rule passing."]
     overview += ["  ! " + problem for problem in problems]
-    return (consolidated_name(stem), build_consolidated(records, title=stem),
-            "\n".join(overview))
-
-
-def batch_overview(results, problems):
-    """A short plain-text roll-up of a batch run."""
-    done = [entry for _, entry in results if not entry.get("error")]
-    failed = [(key, entry) for key, entry in results if entry.get("error")]
-    clean = [entry for entry in done
-             if not any(entry["report"]["violations"][rule]
-                        for rule in MULTIBASE_RULES + SSVL_RULES)]
-    lines = [f"{len(done)} pair(s) validated, {len(clean)} with every rule passing."]
-    for key, entry in results:
-        if entry.get("error"):
-            lines.append(f"  {key}: ERROR - {entry['error']}")
-            continue
-        broken = [f"{rule} ({len(entry['report']['violations'][rule])})"
-                  for rule in MULTIBASE_RULES + SSVL_RULES
-                  if entry["report"]["violations"][rule]]
-        lines.append(f"  {key}: " + ("PASS" if not broken else "broken " + ", ".join(broken)))
-    if failed:
-        lines.append(f"{len(failed)} pair(s) could not be validated.")
-    for problem in problems:
-        lines.append("  ! " + problem)
-    return "\n".join(lines)
+    path = workdir / consolidated_name(stem)
+    path.write_bytes(build_consolidated(records, title=stem))
+    return path.name, path, "\n".join(overview)
 
 
 def validate_pair(multibase_name, multibase_data, ssvl_name, ssvl_data):
@@ -1247,6 +1306,29 @@ def drive_download_folder(reference, destination, progress=None, service=None):
     return files
 
 
+def drive_upload_file(path, folder_reference, service=None, progress=None):
+    """Upload one file into a Drive folder and return its link.
+
+    Results go back to Drive rather than through the notebook's output frame,
+    which is memory-limited and can cut a large download short.
+    """
+    from googleapiclient.discovery import build
+    from googleapiclient.http import MediaFileUpload
+
+    say = progress or (lambda message: None)
+    service = service or build("drive", "v3")
+    path = Path(path)
+    media = MediaFileUpload(str(path), resumable=True, chunksize=8 * 1024 * 1024)
+    request = service.files().create(
+        body={"name": path.name, "parents": [drive_folder_id(folder_reference)]},
+        media_body=media, fields="id, webViewLink", supportsAllDrives=True)
+    answer = None
+    while answer is None:
+        _, answer = request.next_chunk()
+    say(f"Uploaded {path.name} ({path.stat().st_size // 1024} KB) to Drive.")
+    return answer.get("webViewLink", "")
+
+
 def drive_folder_name(reference, service=None):
     """The folder's own name, used to name the ZIP."""
     from googleapiclient.discovery import build
@@ -1273,24 +1355,15 @@ def main(argv=None):
         files = [(path.name, path) for folder in folders
                  for path in sorted(folder.iterdir()) if path.is_file()]
         stem = folders[0].resolve().name if len(folders) == 1 else "multibase_SSVL"
-        pairs, _ = pair_folder(files)
-        if not pairs:
-            # A folder of reports from an earlier run: consolidate them instead.
-            records, problems = consolidate_report_files(files, title=stem, progress=print)
-            if not records:
-                raise SystemExit("That folder holds neither form pairs nor validation reports."
-                                 + ("\n" + "\n".join(problems) if problems else ""))
-            name = consolidated_name(stem)
-            (destination / name).write_bytes(build_consolidated(records, title=stem))
-            for problem in problems:
-                print("! " + problem)
-            print(f"Consolidated {len(records)} report(s) into {destination / name}")
-            return 0
-        name, blob, results, problems = validate_batch(files, progress=print, zip_stem=stem)
-        (destination / name).write_bytes(blob)
-        print(batch_overview(results, problems))
+        try:
+            name, path, overview = run_folder(files, stem=stem, progress=print,
+                                              workdir=destination / (stem + "_work"))
+        except ValidationError as exc:
+            raise SystemExit(str(exc))
+        shutil.move(str(path), destination / name)
+        print(overview)
         print(f"Wrote {destination / name}")
-        return 1 if any(entry.get("error") for _, entry in results) else 0
+        return 0
 
     held = {}
     for path in map(Path, args.inputs):

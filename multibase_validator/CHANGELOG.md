@@ -1,5 +1,23 @@
 # Changelog - multibase / SSVL validator
 
+## 1.04 - 2026-12-17
+
+A batch run can no longer lose sets quietly.
+
+* Each report is written to the working folder as soon as it is made and the ZIP is
+  built from those files, so a run cut short keeps everything it had finished. Running
+  it again skips the sets already done and finishes the rest.
+* The run reports what it is doing: how many sets were paired from how many files before
+  it starts, each set as it finishes, then `N/N report(s) written` and the ZIP's file
+  count and size. The ZIP is opened and checked before it is handed over.
+* Results go back to the Drive folder by default instead of through the notebook's
+  output frame, which is memory-limited and can cut a large download short. Untick
+  `save_results_to_drive` for a browser download.
+* Only one pair's workbooks are held in memory at a time, and memory is released
+  between pairs.
+* The consolidated workbook and the summary CSV are built from the reports on disk, so
+  a resumed run still covers every set.
+
 ## 1.03 - 2026-12-17
 
 * Consolidated workbook for a whole tranche: an `All sets` tab with one row per pair

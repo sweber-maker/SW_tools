@@ -1,3 +1,5 @@
+test_a_folder_with_no_pairs_is_refused (test_a_folder_with_no_pairs_is_refused) ... ok
+test_an_interrupted_run_is_picked_back_up (test_an_interrupted_run_is_picked_back_up) ... ok
 test_drive_folder_id_from_link_or_id (test_drive_folder_id_from_link_or_id) ... ok
 test_notebook_has_the_drive_folder_cell (test_notebook_has_the_drive_folder_cell) ... ok
 test_pair_folder_matches_both_halves (test_pair_folder_matches_both_halves) ... ok
@@ -41,7 +43,7 @@ test_s2_is_skipped_when_barcodes_are_not_requested (test_multibase_validator.Val
 test_summary_text_lists_broken_rules (test_summary_text_lists_broken_rules) ... ok
 
 ----------------------------------------------------------------------
-Ran 41 tests in 17.100s
+Ran 43 tests in 16.859s
 
 OK
 

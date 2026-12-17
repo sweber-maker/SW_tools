@@ -1,12 +1,12 @@
 # Multibase / SSVL validator
 
-**Version 1.03.** Checks a *multibase* form against its *SSVL* (site saturation variant
+**Version 1.04.** Checks a *multibase* form against its *SSVL* (site saturation variant
 library) submission form and writes an Excel report.
 
 [**Open in Google Colab**](https://colab.research.google.com/github/sweber-maker/SW_tools/blob/main/multibase_validator/Multibase_Validator.ipynb)
 — click ▶ once, then drop both forms (together or one after the other; each is
 recognised automatically). The report downloads as
-`<multibase filename stem>_validated_v1.03.xlsx`.
+`<multibase filename stem>_validated_v1.04.xlsx`.
 
 ## A whole Drive folder at once
 
@@ -14,15 +14,23 @@ The second cell of the notebook takes a Google Drive folder address instead of u
 It downloads every `.xlsx` in the folder, pairs each multibase form with the SSVL form
 whose file name ends the same way (`SiteTx_multibase_FBXO38.xlsx` with
 `SiteTx_SVL_form_multibase_Tranche2_FBXO38.xlsx` — both key on `FBXO38`), validates each
-pair, and downloads one ZIP holding
+pair, and puts a ZIP back in the same Drive folder holding
 
 * a report per pair,
-* `<folder>_consolidated_v1.03.xlsx` — the whole tranche in one workbook (below),
-* `batch_summary_v1.03.csv` — the same roll-up as a plain CSV,
+* `<folder>_consolidated_v1.04.xlsx` — the whole tranche in one workbook (below),
+* `batch_summary_v1.04.csv` — the same roll-up as a plain CSV,
 * `unpaired_files.txt` — any file with no partner.
 
-A pair that cannot be read is recorded as an error without stopping the run, and the
-downloaded copies are deleted from the Colab disk once the ZIP is built.
+Nothing silently goes missing. The cell says how many sets it paired before it starts,
+names each set as it finishes, and ends with `N/N report(s) written` and the ZIP's file
+count and size. Each report is written to `/content/mbv_work` the moment it is made and
+the ZIP is built from those files, so a run cut short by a closed tab or a restarted
+kernel keeps what it finished: run the cell again and it skips the sets already done and
+picks up the rest. The ZIP is checked before it is handed over, and by default it goes
+back to Drive rather than through the notebook's output frame, which is memory-limited
+and can cut a large download short — untick `save_results_to_drive` to download through
+the browser instead. A pair that cannot be read is recorded as an error in the summary
+without stopping the run.
 
 ## The consolidated workbook
 
@@ -102,4 +110,4 @@ in the same commit as any change to either file — a test checks that it is in 
 Customer workbooks stay outside GitHub. `tests/private_fixtures.json` holds their
 names, SHA-256 hashes and expected results; set `MBV_PRIVATE_FIXTURES` to a folder
 holding them to run that test. Missing fixtures are reported as skipped, never as
-passed. `tests/test_results_v1.03.txt` is the sanitized run.
+passed. `tests/test_results_v1.04.txt` is the sanitized run.

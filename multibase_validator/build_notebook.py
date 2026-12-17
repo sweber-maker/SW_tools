@@ -59,10 +59,14 @@ display(HTML(UPLOAD_HTML.replace("__HOST_ID__", _host)
              .replace("__CALLBACK_UPLOAD__", _host + ".upload")
              .replace("__VERSION__", mbv.VERSION).replace("__ACCEPT__", "{accept}")))
 '''
-    folder_code = '''# @title ▶ Validate a whole Google Drive folder { display-mode: "form" }
+    folder_code = '''# @title ▶ Validate or consolidate a whole Google Drive folder { display-mode: "form" }
 # Paste the folder's address, run this cell, and allow access when Colab asks.
-# Every multibase form is paired with the SSVL form whose file name ends the same way.
+# A folder of forms is validated (each multibase form pairs with the SSVL form whose
+# file name ends the same way); a folder of reports from an earlier run is consolidated.
 drive_folder = ""  # @param {type:"string"}
+# Results are written back into that Drive folder, which cannot be cut short the way a
+# browser download can. Untick to download through the browser instead.
+save_results_to_drive = True  # @param {type:"boolean"}
 
 import shutil
 from pathlib import Path
@@ -76,21 +80,22 @@ if not drive_folder.strip():
 from google.colab import auth, files as _colab_files
 auth.authenticate_user()
 
-_work = Path("/content/mbv_drive")
-shutil.rmtree(_work, ignore_errors=True)
-_files = mbv.drive_download_folder(drive_folder, _work, progress=print)
+_work = Path("/content/mbv_work")          # reports land here as they are made, so a
+_work.mkdir(parents=True, exist_ok=True)   # run that is cut short can be picked back up
+_inputs = _work / "inputs"
+shutil.rmtree(_inputs, ignore_errors=True)
+_files = mbv.drive_download_folder(drive_folder, _inputs, progress=print)
 _stem = mbv.drive_folder_name(drive_folder)
-# Form pairs give the ZIP of reports; a folder of reports from an earlier run
-# gives the consolidated workbook instead.
-_name, _blob, _overview = mbv.run_folder(_files, stem=_stem, progress=print)
-shutil.rmtree(_work, ignore_errors=True)   # keep the copies off the Colab disk
+_name, _path, _overview = mbv.run_folder(_files, stem=_stem, progress=print, workdir=_work)
+shutil.rmtree(_inputs, ignore_errors=True)   # keep the copies off the Colab disk
 
 print("\\n" + _overview)
-_out = "/content/" + _name
-with open(_out, "wb") as _handle:
-    _handle.write(_blob)
-print("\\nDownloading: " + _out)
-_colab_files.download(_out)
+print("\\nResult: " + str(_path) + f" ({_path.stat().st_size // 1024} KB)")
+if save_results_to_drive:
+    print("Link: " + mbv.drive_upload_file(_path, drive_folder, progress=print))
+    print("It is in the same Drive folder. Run this cell again to redo anything missing.")
+else:
+    _colab_files.download(str(_path))
 '''
     nb = {
         "nbformat": 4,

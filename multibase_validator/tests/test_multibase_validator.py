@@ -347,9 +347,8 @@ class BatchTests(unittest.TestCase):
         self.written = []
 
     def tearDown(self):
-        for path in self.folder.iterdir():
-            path.unlink()
-        self.folder.rmdir()
+        import shutil
+        shutil.rmtree(self.folder, ignore_errors=True)
 
     def write(self, name, data):
         path = self.folder / name
@@ -396,10 +395,11 @@ class BatchTests(unittest.TestCase):
         broken_set.rows[0][7] = "A" * 19
         (self.folder / "SiteTx_multibase_BBB.xlsx").write_bytes(
             multibase_workbook(broken_set.rows))
-        name, blob, results, problems = mbv.validate_batch(self.written, zip_stem="tranche")
+        name, path, results, problems = mbv.validate_batch(
+            self.written, zip_stem="tranche", workdir=self.folder / "work")
         self.assertEqual(name, f"tranche{mbv.SUFFIX}.zip")
         import zipfile as zf
-        with zf.ZipFile(io.BytesIO(blob)) as archive:
+        with zf.ZipFile(path) as archive:
             names = archive.namelist()
             summary = archive.read(mbv.BATCH_SUMMARY_NAME).decode()
         self.assertIn(f"SiteTx_multibase_AAA{mbv.SUFFIX}.xlsx", names)
@@ -418,21 +418,45 @@ class BatchTests(unittest.TestCase):
         self.write("SiteTx_multibase_BAD.xlsx", scenario.files()[0])
         self.write("SiteTx_SVL_form_multibase_Tranche2_BAD.xlsx",
                    ssvl_workbook(scenario.orf, "", 3))   # no final sequence
-        name, blob, results, problems = mbv.validate_batch(self.written)
+        name, path, results, problems = mbv.validate_batch(
+            self.written, workdir=self.folder / "work")
         outcomes = dict(results)
         self.assertNotIn("error", outcomes["AAA"])
         self.assertIn("FINAL SEQUENCE", outcomes["BAD"]["error"])
-        overview = mbv.batch_overview(results, problems)
+        _, _, overview = mbv.run_folder(self.written, workdir=self.folder / "work2")
         self.assertIn("AAA: PASS", overview)
         self.assertIn("BAD: ERROR", overview)
 
     def test_unpaired_files_are_listed_in_the_zip(self):
         self.add_set("AAA")
         self.write("SiteTx_multibase_LONELY.xlsx", Scenario().files()[0])
-        name, blob, results, problems = mbv.validate_batch(self.written)
+        name, path, results, problems = mbv.validate_batch(
+            self.written, workdir=self.folder / "work")
         import zipfile as zf
-        with zf.ZipFile(io.BytesIO(blob)) as archive:
+        with zf.ZipFile(path) as archive:
             self.assertIn("LONELY", archive.read("unpaired_files.txt").decode())
+
+    def test_an_interrupted_run_is_picked_back_up(self):
+        self.add_set("AAA")
+        self.add_set("BBB")
+        work = self.folder / "work"
+        mbv.validate_batch(self.written, zip_stem="tranche", workdir=work)
+        reports = sorted(path.name for path in work.iterdir())
+        self.assertEqual(len(reports), 2)
+        # Lose one report, as a kernel restart mid-run would: only it is redone.
+        (work / reports[1]).unlink()
+        said = []
+        name, path, results, problems = mbv.validate_batch(
+            self.written, zip_stem="tranche", workdir=work, progress=said.append)
+        self.assertIn("already done in an earlier run", "\n".join(said))
+        self.assertIn("2/2 report(s) written", "\n".join(said))
+        import zipfile as zf
+        with zf.ZipFile(path) as archive:
+            self.assertEqual(len([n for n in archive.namelist() if n.endswith(".xlsx")]), 3)
+
+    def test_a_folder_with_no_pairs_is_refused(self):
+        with self.assertRaises(mbv.ValidationError):
+            mbv.validate_batch([], workdir=self.folder / "work")
 
     def test_drive_folder_id_from_link_or_id(self):
         folder = "1yWPqeE5c2Jemd-Ut-zGiMcj26QPw9ny8"
@@ -463,9 +487,8 @@ class ConsolidationTests(unittest.TestCase):
         self.written = []
 
     def tearDown(self):
-        for path in self.folder.iterdir():
-            path.unlink()
-        self.folder.rmdir()
+        import shutil
+        shutil.rmtree(self.folder, ignore_errors=True)
 
     def make_report(self, gene, break_rule=False):
         scenario = Scenario()
@@ -530,10 +553,11 @@ class ConsolidationTests(unittest.TestCase):
     def test_run_folder_consolidates_a_folder_of_reports(self):
         self.make_report("AAA")
         self.make_report("BBB")
-        name, blob, overview = mbv.run_folder(self.written, stem="tranche")
+        name, path, overview = mbv.run_folder(self.written, stem="tranche",
+                                              workdir=self.folder / "work")
         self.assertEqual(name, f"tranche_consolidated_v{mbv.VERSION}.xlsx")
         self.assertIn("Consolidated 2 report(s)", overview)
-        workbook = openpyxl.load_workbook(io.BytesIO(blob))
+        workbook = openpyxl.load_workbook(path)
         self.assertEqual(workbook[mbv.CONSOLIDATED_SHEET]["A4"].value, "AAA")
 
     def test_run_folder_validates_a_folder_of_forms(self):
@@ -544,10 +568,12 @@ class ConsolidationTests(unittest.TestCase):
             path = self.folder / name
             path.write_bytes(data)
             self.written.append((name, path))
-        name, blob, overview = mbv.run_folder(self.written, stem="tranche")
+        name, path, overview = mbv.run_folder(self.written, stem="tranche",
+                                              workdir=self.folder / "work")
         self.assertTrue(name.endswith(".zip"))
+        self.assertIn("1 set(s) validated", overview)
         import zipfile as zf
-        with zf.ZipFile(io.BytesIO(blob)) as archive:
+        with zf.ZipFile(path) as archive:
             self.assertIn(mbv.consolidated_name("tranche"), archive.namelist())
 
     def test_run_folder_rejects_an_unrelated_folder(self):

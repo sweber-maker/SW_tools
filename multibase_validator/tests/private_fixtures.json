@@ -1,0 +1,28 @@
+{
+  "note": "Customer example workbooks stay outside GitHub. Point MBV_PRIVATE_FIXTURES at a folder holding them (file names as below); missing files are reported as skipped, never as passed.",
+  "fixtures": [
+    {
+      "multibase": "SiteTx_multibase_FBXO38.xlsx",
+      "multibase_sha256": "86fcd18a2ba9c651c6d87eacf4227bfdf35f834e864759351f79296a6165d49d",
+      "ssvl": "SiteTx_SVL_form_multibase_Tranche2_FBXO38.xlsx",
+      "ssvl_sha256": "95ac1ff60647c44d6ac618b5f7bccb332fa857fc57cf44893f7bd3be5a3f0f3d",
+      "expect": {
+        "stats": {
+          "rows": 29040,
+          "pairs": 237,
+          "checked": 240,
+          "barcode_rows": 240,
+          "barcodes": 1,
+          "orf_bp": 3564,
+          "final_bp": 13309,
+          "flagged_rows": 1694
+        },
+        "broken": ["M6", "M8", "S1"],
+        "counts": {
+          "M1": 0, "M2": 0, "M3": 0, "M4": 0, "M5": 0,
+          "M6": 484, "M7": 0, "M8": 1694, "S1": 1, "S2": 0
+        }
+      }
+    }
+  ]
+}

@@ -10,7 +10,7 @@ ROOT=Path(__file__).resolve().parent
 VERSION='2.11'
 # Release tags cannot be pushed from the build session, so the bundle is served from the immutable
 # commit that added it. Point REF at `unified-v2.10` once that tag exists on GitHub.
-REF='82569a62c7d3f558b23a1af367ab2e364d53da07'
+REF='bf3f24a2210a15cbec958e3b7be051a216d66791'
 URL=f'https://raw.githubusercontent.com/sweber-maker/SW_tools/{REF}/unified_converter/releases/unified_v{VERSION}.zip'
 
 BOOTSTRAP='''# @title ▶ Start converter { display-mode: "form" }

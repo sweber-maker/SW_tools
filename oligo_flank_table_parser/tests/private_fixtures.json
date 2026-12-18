@@ -1,0 +1,4 @@
+{
+  "note": "Customer tables stay outside GitHub. Register each one here by file name, sha256 and expected result; none are registered yet. A missing or unregistered fixture is never counted as passing.",
+  "fixtures": []
+}

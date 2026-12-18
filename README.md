@@ -28,3 +28,9 @@ of broken rules and a Multibase tab with the offending cells highlighted.
 **Version 1.04.** Trims the shared 5′/3′ flanks from an MGF submission form or a plain sequence list (.csv/.xlsx/FASTA/.txt). It outputs the parsed MGF form and a Name / 5′ Flank / Sequence / 3′ Flank CSV.
 
 [**Open the flank parser in Google Colab**](https://colab.research.google.com/github/sweber-maker/SW_tools/blob/main/oligo_flank_parser/Oligo_Flank_Parser.ipynb). Click ▶ once, then drop files. Details: [oligo_flank_parser](oligo_flank_parser/README.md).
+
+## Oligo flank table parser
+
+**Version 1.01.** For any table (.csv/.tsv/.txt/.xlsx), it finds the column holding only A/C/G/T sequences and trims the shared 5′/3′ flanks in place. It then adds `5' Flank` and `3' Flank` columns with the flank repeated on every row. Every other column stays where it was.
+
+[**Open the table parser in Google Colab**](https://colab.research.google.com/github/sweber-maker/SW_tools/blob/main/oligo_flank_table_parser/Oligo_Flank_Table_Parser.ipynb). Click ▶ once, then drop files. Details: [oligo_flank_table_parser](oligo_flank_table_parser/README.md).

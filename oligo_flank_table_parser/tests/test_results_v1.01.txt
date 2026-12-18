@@ -1,0 +1,28 @@
+Oligo flank table parser 1.01 — test results (2026-12-18)
+Synthetic tests only; no private fixtures are registered (none counted as passing).
+
+test_blank_rows_left_alone (test_oligo_flank_table_parser.Detection.test_blank_rows_left_alone) ... ok
+test_entirely_flank_rejected (test_oligo_flank_table_parser.Detection.test_entirely_flank_rejected) ... ok
+test_lowercase_and_spaces_accepted (test_oligo_flank_table_parser.Detection.test_lowercase_and_spaces_accepted) ... ok
+test_no_header (test_oligo_flank_table_parser.Detection.test_no_header) ... ok
+test_no_sequence_column (test_oligo_flank_table_parser.Detection.test_no_sequence_column) ... ok
+test_non_acgt_cell_disqualifies_column (test_oligo_flank_table_parser.Detection.test_non_acgt_cell_disqualifies_column) ... ok
+test_picks_column_with_most_sequences (test_oligo_flank_table_parser.Detection.test_picks_column_with_most_sequences) ... ok
+test_short_acgt_column_is_not_the_sequence_column (test_oligo_flank_table_parser.Detection.test_short_acgt_column_is_not_the_sequence_column) ... ok
+test_tsv (test_oligo_flank_table_parser.Detection.test_tsv) ... ok
+test_unsupported_type (test_oligo_flank_table_parser.Detection.test_unsupported_type) ... ok
+test_notebook_embeds_current_sources_and_has_no_outputs (test_oligo_flank_table_parser.Notebook.test_notebook_embeds_current_sources_and_has_no_outputs) ... ok
+test_flanks (test_oligo_flank_table_parser.TableCsv.test_flanks) ... ok
+test_line_endings_preserved (test_oligo_flank_table_parser.TableCsv.test_line_endings_preserved) ... ok
+test_other_columns_kept_and_flank_columns_appended (test_oligo_flank_table_parser.TableCsv.test_other_columns_kept_and_flank_columns_appended) ... ok
+test_output_name_has_stem_and_version (test_oligo_flank_table_parser.TableCsv.test_output_name_has_stem_and_version) ... ok
+test_mgf_form_redirected (test_oligo_flank_table_parser.TableXlsx.test_mgf_form_redirected) ... ok
+test_xlsx_other_sheets_and_columns_kept (test_oligo_flank_table_parser.TableXlsx.test_xlsx_other_sheets_and_columns_kept) ... ok
+test_chunked_upload (test_oligo_flank_table_parser.Upload.test_chunked_upload) ... ok
+
+----------------------------------------------------------------------
+Ran 18 tests in 0.185s
+
+OK
+
+Scale check (synthetic, run outside the suite): 8,480-row, 5.09 MB CSV through the notebook cell with Colab stubbed: 4 slices, parsed in 0.47 s; 50 bp / 377 bp flanks found; Name, Plate and Well columns unchanged; flanks written to columns E/F.

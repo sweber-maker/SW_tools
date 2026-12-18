@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.11
+
+- Split a mixed one/two-chain input across **every** output, not EC_upload alone: v3.1 and v4.2 are now emitted once per chain count (`_1chain` / `_2chain`), and a mixed v4.2 upload also comes back as v4.2. Uniform inputs keep their existing single outputs and names.
+- Build the v4.2 split from the uploaded workbook itself: rows of the other chain count removed, kept rows compacted from row 4, every other tab, the cell styles and the template's AD formula retained (translated to the new row). The per-chain v3.1 files therefore keep the source Order Details and add-on selections.
+- Treat a formula cell as its calculated value everywhere. An array formula (an openpyxl formula object, not `=` text) no longer reads as literal content, so a leftover name-column array formula no longer fails an upload and no longer counts as a populated third/fourth construct. A formula with no stored value is empty; a sequence row whose name resolves to nothing is still refused by cell reference.
+- For a workbook with 3+ constructs, add `<source>_converted_v2.11_v4.2_grouped.xlsx`: the upload rearranged with four-construct designs first, then three, two and one (source order within a count, whole rows including the transfection ratio). v3.1 and EC_upload stay rejected.
+- Order the genes template and the codon-optimization input by the same arrangement: still construct-major, with designs in the rearranged 4→3→2→1 order. Uniform-construct workbooks are byte-identical to 2.10 ordering.
+- Validation: 133 synthetic/launcher/reference checks pass (25 new). Two private customer workbooks were run end to end and recorded in `customer_cases.json` by hash and sanitized counts only.
+
 ## 2.10
 
 - Strip the `Empty Vector - ` menu label from vector names on the v3.1, EC_upload and v4.2 routes (the genes route already did so); a cell holding only the label is left untouched.

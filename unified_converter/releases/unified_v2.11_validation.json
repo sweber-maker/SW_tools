@@ -1,0 +1,48 @@
+{
+  "version": "2.11",
+  "notebook_sha256": "766d78fd5806dd37b7da4415defc91b41e880a704f7e39d6e5939ae32c4c7b2a",
+  "bundle_sha256": "fe2bcda10cda7708c8f589efc7a72893fa266c5e3377c369ddf9962a906deb05",
+  "checks": {
+    "chain_split_tests": 14,
+    "construct_order_tests": 11,
+    "vector_and_signal_tests": 13,
+    "genes_route_tests": 14,
+    "well_and_addon_tests": 14,
+    "first_record_tests": 8,
+    "signal_tests": 18,
+    "incomplete_design_tests": 6,
+    "intake_tests": 17,
+    "launcher_tests": 10,
+    "summit_reference_tests": 8
+  },
+  "passed": 133,
+  "failed": 0,
+  "available_private_cases": [
+    {
+      "case": "customer_19",
+      "input": "Antibodies_custom_form_Twist_LANTERN_final_corrected12_16_2026_SW.xlsx",
+      "designs": 389,
+      "chain_counts": {"1": 389},
+      "outputs": {"EC_upload": 389, "v3.1": 389, "codon_opt_input": 389},
+      "regression": "Stray array formula at C783 (spilling C783:C1171, no stored value) failed the whole conversion on 2.10; converts on 2.11."
+    },
+    {
+      "case": "customer_20",
+      "input": "2026-12-17_KaranK_Twist_Antibody_Custom_Intake_filled_v5_2.xlsx",
+      "designs": 14,
+      "construct_counts": {"4": 8, "3": 2, "2": 3, "1": 1},
+      "outputs": {"v4.2_grouped": 14, "codon_opt_input": 45, "v3.1": "REJECTED", "EC_upload": "REJECTED"},
+      "grouped_order_verified": true
+    }
+  ],
+  "notes": [
+    "The 2.09 genes suite, the 2.08 well/add-on suite and the 2.10 vector suite were rerun against the packaged 2.11 engine and pass unchanged.",
+    "unified_converter/tests/test_unified.py targets the legacy 2.0 notebook and has 14 pre-existing failures unrelated to this release; it is not a 2.11 gate."
+  ],
+  "limitations": [
+    "Raw customer workbooks stay outside GitHub; customer_cases.json holds filenames, SHA-256 hashes and sanitized counts only.",
+    "Older private fixtures were unavailable this session and are not counted as passing.",
+    "A formula with no stored (cached) value reads as empty: a workbook saved by a tool that does not write calculated values will lose formula-built names and sequences, and a sequence row whose name resolves to nothing is refused rather than exported.",
+    "Release tags cannot be pushed from the build session, so the bundle is served from the commit that added it (see REF in build_launcher_v2_11.py)."
+  ]
+}

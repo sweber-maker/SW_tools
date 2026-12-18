@@ -1,191 +1,224 @@
 {
-  "description": "Private customer regression fixtures; raw files are not stored in this repository. Restore exact uploads using the hashes below.",
-  "cases": [
-    {
-      "id": "customer_01",
-      "filename": "Antibodies custom form v4.2_Amazon_TRKA.xlsx",
-      "sha256": "afe072d26c01a664c0bf978b5c63c83514fbf0126da61995f44e45a0be1a53b9",
-      "format": "v42",
-      "designs": 92,
-      "extra_constructs": false,
-      "ec_workbooks": 1
-    },
-    {
-      "id": "customer_02",
-      "filename": "converted_VHH_V3.1_PTPRC.xlsx",
-      "sha256": "b0956b8f76105547f44b2bf3c3a7070c27042376b30a61e1b7c8bda27ca42c59",
-      "format": "v31",
-      "designs": 21,
-      "extra_constructs": false,
-      "ec_workbooks": 0
-    },
-    {
-      "id": "customer_03",
-      "filename": "Twist Antibodies custom form v4.2_Final (1).xlsx",
-      "sha256": "2fed88e5ee37a9f9b4da1aecff4aaef839137d77ef15d01313d8fa510d91dfad",
-      "format": "v42",
-      "designs": 8,
-      "extra_constructs": false,
-      "ec_workbooks": 1
-    },
-    {
-      "id": "customer_04",
-      "filename": "Antibodies custom form v4.2_Epana_APRIL-VHH_1of2.xlsx",
-      "sha256": "b364adc211915af44e8ff7df97995fa151a5e0c1d8561c77d633833c38d2aa12",
-      "format": "v42",
-      "designs": 12,
-      "extra_constructs": false,
-      "ec_workbooks": 1
-    },
-    {
-      "id": "customer_05",
-      "filename": "20260826_MDE125Round2_IgG_Dupilumab.xlsx",
-      "sha256": "9d5a3b7ef1c30b90da2b5c051d15378ab508292675cbbbb015ce383b5835e31e",
-      "format": "v31",
-      "designs": 224,
-      "extra_constructs": false,
-      "ec_workbooks": 0
-    },
-    {
-      "id": "customer_06",
-      "filename": "Xaira_260925_ox40_VHH.xlsx",
-      "sha256": "e47e7ae9c44c38b8784da152d8a13a65dc0d4c747104d3c05fde0cc0ac96d55d",
-      "format": "v42",
-      "designs": 93,
-      "extra_constructs": false,
-      "ec_workbooks": 1
-    },
-    {
-      "id": "customer_07",
-      "filename": "twist_order_260925_v42_il2 copy.xlsx",
-      "sha256": "c1644903c870e70dd043027861caa9d2b3c9131cbea649f53c8c4a3ad24c28a1",
-      "format": "v42",
-      "designs": 186,
-      "extra_constructs": false,
-      "ec_workbooks": 2
-    },
-    {
-      "id": "customer_08",
-      "filename": "twist_order_260925_v42_il2.xlsx",
-      "sha256": "c1644903c870e70dd043027861caa9d2b3c9131cbea649f53c8c4a3ad24c28a1",
-      "format": "v42",
-      "designs": 186,
-      "extra_constructs": false,
-      "ec_workbooks": 2,
-      "duplicate_of": "customer_07"
-    },
-    {
-      "id": "customer_09",
-      "filename": "20260826_MDE125Round2_IgG_Dupilumab_v4_2ml.xlsx",
-      "sha256": "69a3092bbc808d6f6d8bf5187e6095a28c2b0dd02227f5febd902e058d9407fc",
-      "format": "v42",
-      "designs": 225,
-      "extra_constructs": false,
-      "ec_workbooks": 1
-    },
-    {
-      "id": "customer_10",
-      "filename": "07_23_Twist_QC_VHVL_order_final.xlsx",
-      "sha256": "a5746fc45978b55014fcda73aafa91f46d40efea28361ed8d7f84e0d39da9e04",
-      "format": "v42",
-      "designs": 93,
-      "extra_constructs": false,
-      "ec_workbooks": 1
-    },
-    {
-      "id": "customer_11",
-      "filename": "260910_Abcustomv4.2_Seranova_SW (1).xlsx",
-      "sha256": "ee8deec9083fbdd747168912d0120b78b7ee5dc8af79bcb55692b7bdea08f5d5",
-      "format": "v42",
-      "designs": 4,
-      "extra_constructs": false,
-      "ec_workbooks": 1
-    },
-    {
-      "id": "customer_12",
-      "filename": "07_23_Twist_QC_VHH_order_SW.xlsx",
-      "sha256": "4650c7387ceec419b47fa486223abdaf0f3a823eb612f03fa77d2ca202a4952e",
-      "format": "v42",
-      "designs": 186,
-      "extra_constructs": false,
-      "ec_workbooks": 1
-    },
-    {
-      "id": "customer_13",
-      "filename": "Antibodies custom form v4.2_Summit-20261102_SW3.xlsx",
-      "sha256": "2a2a8ad5b16964e43f362c3747b90be97a8eaec079806c8153ee82457dfa4e06",
-      "format": "v42",
-      "designs": 12,
-      "extra_constructs": true,
-      "extra_rows": [
-        4,
-        5,
-        6,
-        7,
-        8,
-        9,
-        10,
-        11,
-        12
-      ],
-      "constructs": 33,
-      "prefix_already_present": true,
-      "ec_workbooks": 0
-    },
-    {
-      "id": "customer_14",
-      "filename": "20261104_Antibodies custom form v4.2_SK.xlsx",
-      "sha256": "47ef56a03be422fc3e8046004676e8dfbefebc563dfe7dfaa9ecc921b6a9f45d",
-      "format": "v42",
-      "designs": 64,
-      "extra_constructs": false,
-      "ec_workbooks": 1,
-      "signal_checks": {
-        "VH_leader": "source_twist_default",
-        "VL_leader": "preserve_literal_dna",
-        "default_source": "Dropdown Lists!B18",
-        "expected_length": 51
-      }
-    },
-    {
-      "id": "customer_15",
-      "filename": "incyte_test.xlsx",
-      "sha256": "a1178e98f42a9cadbf0f8d3df72f07737d3a602da3432a6c59337ee61f1e1201",
-      "format": "sequence_intake",
-      "designs": 100,
-      "extra_constructs": false,
-      "ec_workbooks": 1,
-      "ec_only": true,
-      "source_header_row": 1,
-      "source_first_data_row": 2
-    },
-    {
-      "id": "customer_16",
-      "filename": "Antibodies custom form v4.2_OX40_SW.xlsx",
-      "sha256": "8f979f58d58a383b4e2279a9eaf3dfc39b287ab5257389b19da70e6eeb74405d",
-      "format": "v42",
-      "designs": 93,
-      "extra_constructs": false,
-      "ec_workbooks": 1
-    },
-    {
-      "id": "customer_17",
-      "filename": "Antibodies custom form v4.2_OX40_SW_converted_v2.06_v3.1.xlsx",
-      "sha256": "b48f1a32db2e1386193b77e08c3f3c7f0b9db281f9a5a103d95b70bfdbe1c8e5",
-      "format": "v31",
-      "designs": 93,
-      "extra_constructs": false,
-      "ec_workbooks": 0
-    },
-    {
-      "id": "customer_18",
-      "filename": "Antibodies custom form v4.2_HER2_1-chain_SW.xlsx",
-      "sha256": "e4657d1e9d99eb33b099163f4d238fc7206815bca593bd963ec50a1d62283de9",
-      "format": "v42",
-      "designs": 1,
-      "extra_constructs": false,
-      "ec_workbooks": 0,
-      "expected_error": "Antibody Designs!O4: Construct 1 / VH sequence is missing"
-    }
-  ]
+ "description": "Private customer regression fixtures; raw files are not stored in this repository. Restore exact uploads using the hashes below.",
+ "cases": [
+  {
+   "id": "customer_01",
+   "filename": "Antibodies custom form v4.2_Amazon_TRKA.xlsx",
+   "sha256": "afe072d26c01a664c0bf978b5c63c83514fbf0126da61995f44e45a0be1a53b9",
+   "format": "v42",
+   "designs": 92,
+   "extra_constructs": false,
+   "ec_workbooks": 1
+  },
+  {
+   "id": "customer_02",
+   "filename": "converted_VHH_V3.1_PTPRC.xlsx",
+   "sha256": "b0956b8f76105547f44b2bf3c3a7070c27042376b30a61e1b7c8bda27ca42c59",
+   "format": "v31",
+   "designs": 21,
+   "extra_constructs": false,
+   "ec_workbooks": 0
+  },
+  {
+   "id": "customer_03",
+   "filename": "Twist Antibodies custom form v4.2_Final (1).xlsx",
+   "sha256": "2fed88e5ee37a9f9b4da1aecff4aaef839137d77ef15d01313d8fa510d91dfad",
+   "format": "v42",
+   "designs": 8,
+   "extra_constructs": false,
+   "ec_workbooks": 1
+  },
+  {
+   "id": "customer_04",
+   "filename": "Antibodies custom form v4.2_Epana_APRIL-VHH_1of2.xlsx",
+   "sha256": "b364adc211915af44e8ff7df97995fa151a5e0c1d8561c77d633833c38d2aa12",
+   "format": "v42",
+   "designs": 12,
+   "extra_constructs": false,
+   "ec_workbooks": 1
+  },
+  {
+   "id": "customer_05",
+   "filename": "20260826_MDE125Round2_IgG_Dupilumab.xlsx",
+   "sha256": "9d5a3b7ef1c30b90da2b5c051d15378ab508292675cbbbb015ce383b5835e31e",
+   "format": "v31",
+   "designs": 224,
+   "extra_constructs": false,
+   "ec_workbooks": 0
+  },
+  {
+   "id": "customer_06",
+   "filename": "Xaira_260925_ox40_VHH.xlsx",
+   "sha256": "e47e7ae9c44c38b8784da152d8a13a65dc0d4c747104d3c05fde0cc0ac96d55d",
+   "format": "v42",
+   "designs": 93,
+   "extra_constructs": false,
+   "ec_workbooks": 1
+  },
+  {
+   "id": "customer_07",
+   "filename": "twist_order_260925_v42_il2 copy.xlsx",
+   "sha256": "c1644903c870e70dd043027861caa9d2b3c9131cbea649f53c8c4a3ad24c28a1",
+   "format": "v42",
+   "designs": 186,
+   "extra_constructs": false,
+   "ec_workbooks": 2
+  },
+  {
+   "id": "customer_08",
+   "filename": "twist_order_260925_v42_il2.xlsx",
+   "sha256": "c1644903c870e70dd043027861caa9d2b3c9131cbea649f53c8c4a3ad24c28a1",
+   "format": "v42",
+   "designs": 186,
+   "extra_constructs": false,
+   "ec_workbooks": 2,
+   "duplicate_of": "customer_07"
+  },
+  {
+   "id": "customer_09",
+   "filename": "20260826_MDE125Round2_IgG_Dupilumab_v4_2ml.xlsx",
+   "sha256": "69a3092bbc808d6f6d8bf5187e6095a28c2b0dd02227f5febd902e058d9407fc",
+   "format": "v42",
+   "designs": 225,
+   "extra_constructs": false,
+   "ec_workbooks": 1
+  },
+  {
+   "id": "customer_10",
+   "filename": "07_23_Twist_QC_VHVL_order_final.xlsx",
+   "sha256": "a5746fc45978b55014fcda73aafa91f46d40efea28361ed8d7f84e0d39da9e04",
+   "format": "v42",
+   "designs": 93,
+   "extra_constructs": false,
+   "ec_workbooks": 1
+  },
+  {
+   "id": "customer_11",
+   "filename": "260910_Abcustomv4.2_Seranova_SW (1).xlsx",
+   "sha256": "ee8deec9083fbdd747168912d0120b78b7ee5dc8af79bcb55692b7bdea08f5d5",
+   "format": "v42",
+   "designs": 4,
+   "extra_constructs": false,
+   "ec_workbooks": 1
+  },
+  {
+   "id": "customer_12",
+   "filename": "07_23_Twist_QC_VHH_order_SW.xlsx",
+   "sha256": "4650c7387ceec419b47fa486223abdaf0f3a823eb612f03fa77d2ca202a4952e",
+   "format": "v42",
+   "designs": 186,
+   "extra_constructs": false,
+   "ec_workbooks": 1
+  },
+  {
+   "id": "customer_13",
+   "filename": "Antibodies custom form v4.2_Summit-20261102_SW3.xlsx",
+   "sha256": "2a2a8ad5b16964e43f362c3747b90be97a8eaec079806c8153ee82457dfa4e06",
+   "format": "v42",
+   "designs": 12,
+   "extra_constructs": true,
+   "extra_rows": [
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12
+   ],
+   "constructs": 33,
+   "prefix_already_present": true,
+   "ec_workbooks": 0
+  },
+  {
+   "id": "customer_14",
+   "filename": "20261104_Antibodies custom form v4.2_SK.xlsx",
+   "sha256": "47ef56a03be422fc3e8046004676e8dfbefebc563dfe7dfaa9ecc921b6a9f45d",
+   "format": "v42",
+   "designs": 64,
+   "extra_constructs": false,
+   "ec_workbooks": 1,
+   "signal_checks": {
+    "VH_leader": "source_twist_default",
+    "VL_leader": "preserve_literal_dna",
+    "default_source": "Dropdown Lists!B18",
+    "expected_length": 51
+   }
+  },
+  {
+   "id": "customer_15",
+   "filename": "incyte_test.xlsx",
+   "sha256": "a1178e98f42a9cadbf0f8d3df72f07737d3a602da3432a6c59337ee61f1e1201",
+   "format": "sequence_intake",
+   "designs": 100,
+   "extra_constructs": false,
+   "ec_workbooks": 1,
+   "ec_only": true,
+   "source_header_row": 1,
+   "source_first_data_row": 2
+  },
+  {
+   "id": "customer_16",
+   "filename": "Antibodies custom form v4.2_OX40_SW.xlsx",
+   "sha256": "8f979f58d58a383b4e2279a9eaf3dfc39b287ab5257389b19da70e6eeb74405d",
+   "format": "v42",
+   "designs": 93,
+   "extra_constructs": false,
+   "ec_workbooks": 1
+  },
+  {
+   "id": "customer_17",
+   "filename": "Antibodies custom form v4.2_OX40_SW_converted_v2.06_v3.1.xlsx",
+   "sha256": "b48f1a32db2e1386193b77e08c3f3c7f0b9db281f9a5a103d95b70bfdbe1c8e5",
+   "format": "v31",
+   "designs": 93,
+   "extra_constructs": false,
+   "ec_workbooks": 0
+  },
+  {
+   "id": "customer_18",
+   "filename": "Antibodies custom form v4.2_HER2_1-chain_SW.xlsx",
+   "sha256": "e4657d1e9d99eb33b099163f4d238fc7206815bca593bd963ec50a1d62283de9",
+   "format": "v42",
+   "designs": 1,
+   "extra_constructs": false,
+   "ec_workbooks": 0,
+   "expected_error": "Antibody Designs!O4: Construct 1 / VH sequence is missing"
+  },
+  {
+   "id": "customer_19",
+   "filename": "Antibodies_custom_form_Twist_LANTERN_final_corrected12_16_2026_SW.xlsx",
+   "sha256": "389e0967bcbb1393ebdbadfb653016132d154cb006bfb238b385698d2ea86b4b",
+   "bytes": 305758,
+   "format": "v42",
+   "designs": 389,
+   "extra_constructs": false,
+   "ec_workbooks": 1,
+   "notes": "Stray array formula in the antibody-name column (C783, spilling C783:C1171 with no stored value). Fails on 2.10; converts on 2.11. All designs one-chain; amino-acid inserts also produce the codon-optimization input.",
+   "expected": {
+    "EC_upload": 389,
+    "v3.1": 389,
+    "codon_opt_input": 389
+   }
+  },
+  {
+   "id": "customer_20",
+   "filename": "2026-12-17_KaranK_Twist_Antibody_Custom_Intake_filled_v5_2.xlsx",
+   "sha256": "93dc6d6f6fb280f6df077091b449eaca76ca89e597bc8a738e5893aec6d08704",
+   "bytes": 216130,
+   "format": "v42",
+   "designs": 14,
+   "extra_constructs": true,
+   "ec_workbooks": 0,
+   "notes": "Mixed construct counts (8x4, 2x3, 3x2, 1x1). v3.1/EC_upload stay rejected; 2.11 adds the rearranged v4.2 (4-construct designs first) and the codon-optimization input for its amino-acid constructs.",
+   "expected": {
+    "v4.2_grouped": 14,
+    "codon_opt_input": 45,
+    "v3.1": "REJECTED",
+    "EC_upload": "REJECTED"
+   }
+  }
+ ]
 }

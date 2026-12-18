@@ -1,8 +1,21 @@
-# Antibodies order format converter — version 2.10
+# Antibodies order format converter — version 2.11
 
 [Open START_HERE in Google Colab](https://colab.research.google.com/github/sweber-maker/SW_tools/blob/main/START_HERE.ipynb)
 
-Click ▶ once, then drag one or multiple XLSX/CSV files into the upload area or click **Choose files**. Each upload gets its own ZIP named `original upload_converted_v2.10.zip`; every generated file inside retains that source name and release version. The 3.5 KB launcher loads a checksum-verified runtime package after ▶, avoiding the huge embedded code line in older notebooks. See [the 2.04 launcher notes](LAUNCHER_V2_04.md). The release retains the 2.05 signal-field corrections described below.
+Click ▶ once, then drag one or multiple XLSX/CSV files into the upload area or click **Choose files**. Each upload gets its own ZIP named `original upload_converted_v2.11.zip`; every generated file inside retains that source name and release version. The 3.5 KB launcher loads a checksum-verified runtime package after ▶, avoiding the huge embedded code line in older notebooks. See [the 2.04 launcher notes](LAUNCHER_V2_04.md). The release retains the 2.05 signal-field corrections described below.
+
+## Chain-count splits, formulas and construct order in 2.11
+
+A workbook holding both one-chain and two-chain designs now splits **every** output, not just
+EC_upload: `v3.1_1chain` / `v3.1_2chain` and `v4.2_1chain` / `v4.2_2chain` are produced alongside
+the EC files, and a mixed v4.2 upload comes back as v4.2 as well. The v4.2 split is the uploaded
+workbook with the other chain count's rows removed, keeping its tabs, styles and settings. Uniform
+inputs are unchanged.
+
+A formula cell is read as its calculated value, so an array formula left in the sheet no longer
+fails an upload or looks like an extra construct. A workbook with 3+ constructs additionally comes
+back as `..._v4.2_grouped.xlsx`, rearranged with four-construct designs first, then three, two and
+one; the genes and codon-optimization outputs follow the same order. See [release details](RELEASE_V2_11.md).
 
 ## Vector names and Kozak / leader values in 2.10
 

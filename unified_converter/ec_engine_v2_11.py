@@ -1,9 +1,17 @@
 import io,re,zipfile,os,collections,copy,json,csv
 import openpyxl
 from openpyxl.utils import get_column_letter
+try:
+    from openpyxl.worksheet.formula import ArrayFormula,DataTableFormula
+    FORMULA_TYPES=(ArrayFormula,DataTableFormula)
+except ImportError:  # older openpyxl
+    FORMULA_TYPES=()
 
 def norm(s): return re.sub(r'[^a-z0-9]+','',str(s or '').lower())
-def populated(v): return v is not None and str(v).strip() and not str(v).lstrip().startswith('=') and 'PLEASE SELECT OPTION' not in str(v).upper()
+def is_formula(v):
+    """A formula cell: '=...' text, or the object openpyxl returns for an array formula."""
+    return (isinstance(v,str) and v.lstrip().startswith('=')) or bool(FORMULA_TYPES and isinstance(v,FORMULA_TYPES))
+def populated(v): return v is not None and not is_formula(v) and str(v).strip() and 'PLEASE SELECT OPTION' not in str(v).upper()
 def seq(v): return str(v).strip() if populated(v) else None
 
 def find_input(wb):
@@ -275,7 +283,7 @@ def convert_bytes(source_bytes, source_name, zip_bytes, chains_filter=None):
     if source_name.lower().endswith('.csv'):
         source=None; rows,sheet=parse_csv_rows(source_bytes)
     else:
-        source=openpyxl.load_workbook(io.BytesIO(source_bytes));rows,sheet=parse(source)
+        source=openpyxl.load_workbook(io.BytesIO(source_bytes),data_only=True);rows,sheet=parse(source)
     if chains_filter is not None:
         rows=[record for record in rows if len(record['chains'])==chains_filter]
         if not rows:raise ValueError(f'No {chains_filter}-chain antibody rows found in {source_name}')

@@ -1,6 +1,6 @@
 
 # Routing + validation: delegates to the unmodified v1.4 / fast-v3.1 conversion engines.
-import io,os,csv,json,traceback,zipfile
+import io,os,csv,json,traceback,zipfile,collections
 from pathlib import Path
 VERSION = "2.11"
 
@@ -30,14 +30,20 @@ def output_family(label):
 
 
 def split_v42_source(blob, keep_rows):
-    """Return the source v4.2 workbook holding only keep_rows (source row numbers), compacted
-    from row 4 and keeping every other sheet, the Antibody Settings and the add-on selections."""
+    """The source v4.2 workbook holding only keep_rows, in source order."""
+    return rebuild_v42_source(blob, sorted(r for r in keep_rows if r >= 4))
+
+
+def rebuild_v42_source(blob, ordered_rows):
+    """Return the source v4.2 workbook holding ordered_rows (source row numbers) in that order,
+    compacted from row 4 and keeping every other sheet, the Antibody Settings, the add-on
+    selections, the cell styles and the template's own formula scaffold."""
     from copy import copy as copy_style
     from openpyxl.formula.translate import Translator
     workbook=openpyxl.load_workbook(io.BytesIO(blob))
     try:
         sheet=workbook['Antibody Designs']
-        keep=[r for r in sorted(keep_rows) if r>=4]
+        keep=[r for r in ordered_rows if r>=4]
         last=sheet.max_row
         snapshot={r:[(sheet.cell(r,c).value,sheet.cell(r,c)._style) for c in range(1,38)] for r in keep}
         for index,source_row in enumerate(keep):
@@ -86,7 +92,7 @@ def validate_workbook(blob, expected_rows, kind):
 def sequence_rows(blob,name):
     if name.lower().endswith('.csv'):
         return parse_csv_rows(blob)[0]
-    wb=openpyxl.load_workbook(io.BytesIO(blob))
+    wb=openpyxl.load_workbook(io.BytesIO(blob),data_only=True)
     try:return parse(wb)[0]
     finally:wb.close()
 
@@ -164,6 +170,15 @@ def run_unified(uploaded, output_dir='converted'):
                 reason='3–4 construct fields found on source rows '+', '.join(map(str,inspection['extra_rows']))
                 report_row('v3.1',0,'REJECTED',reason)
                 report_row('EC_upload',0,'REJECTED',reason)
+                # The workbook itself comes back rearranged: four-construct designs first, then
+                # three, two and one. The genes / codon outputs follow the same arrangement.
+                order=construct_order(inspection)
+                if order:
+                    grouped=rebuild_v42_source(blob,order)
+                    generated.append((f'{base}_v4.2_grouped.xlsx',grouped))
+                    counts=collections.Counter(len(record['constructs']) for record in inspection['rows'])
+                    report_row('v4.2_grouped',len(order),'OK','Source workbook rearranged by construct count ('+
+                               ', '.join(f'{counts[n]}x {n}-construct' for n in sorted(counts,reverse=True) if counts[n])+')')
                 files,genes_report,audit=convert_extra(blob,inspection,base,VERSION,source=name)
                 for filename,content in files:generated.append((filename,content))
                 for label,count,status,detail in genes_report:report_row(label,count,status,detail)

@@ -58,10 +58,11 @@ class LauncherTests(unittest.TestCase):
                 # 2.11 splits mixed one/two-chain inputs across EC_upload, v4.2 and v3.1.
                 expected['signals']=(ROOT/'signals_v2_05.py').read_text()
                 expected['ec_engine']=(ROOT/'ec_engine_v2_11.py').read_text()
-                expected['v3_engine']=(ROOT/'v3_engine_v2_10.py').read_text()
+                expected['v3_engine']=(ROOT/'v3_engine_v2_11.py').read_text()
                 expected['intake']=(ROOT/'intake_v2_06.py').read_text()
                 expected['routing']=(ROOT/'routing_v2_11.py').read_text()
-                expected['genes']=(ROOT/'genes_v2_09.py').read_text()
+                expected['genes']=(ROOT/'genes_v2_11.py').read_text()
+                expected['constructs']=(ROOT/'constructs_v2_11.py').read_text()
                 expected['wells']=(ROOT/'wells_v2_08.py').read_text()
                 expected['addons']=(ROOT/'addons_v2_08.py').read_text()
                 self.assertEqual(z.read('runtime.py').decode(),(ROOT/'runtime_v2_11.py').read_text())

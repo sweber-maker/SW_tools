@@ -55,9 +55,10 @@ class FirstRowTests(unittest.TestCase):
     def assert_records(self, blob, label, records=RECORDS):
         w = openpyxl.load_workbook(io.BytesIO(blob), data_only=True)
         try:
+            family = next((f for f in ('v3.1', 'v4.2') if label == f or label.startswith(f + '_')), label)
             title, cols = {'v3.1': ('Sequence', (3, 12, 19)),
                            'v4.2': ('Antibody Designs', (3, 15, 22))}.get(
-                               label, ('Data entry', None))
+                               family, ('Data entry', None))
             s = w[title]
             if cols is None:
                 h = {N['norm'](c.value): c.column for c in s[3] if c.value}
@@ -139,9 +140,12 @@ class FirstRowTests(unittest.TestCase):
         w['Antibody Designs']['P5'] = None
         w['Antibody Designs']['V5'] = None
         _, outputs = N['process_one'](pack(w), 'mixed.xlsx')
-        expected = {'EC_upload_1chain': [(RECORDS[1][0], RECORDS[1][1], None)],
-                    'EC_upload_2chain': RECORDS[:1],
-                    'v3.1': [RECORDS[0], (RECORDS[1][0], RECORDS[1][1], None)]}
+        # 2.11: every output is split by chain count, and a mixed v4.2 also comes back as v4.2.
+        one = [(RECORDS[1][0], RECORDS[1][1], None)]
+        expected = {'EC_upload_1chain': one, 'EC_upload_2chain': RECORDS[:1],
+                    'v3.1_1chain': one, 'v3.1_2chain': RECORDS[:1],
+                    'v4.2_1chain': one, 'v4.2_2chain': RECORDS[:1]}
+        self.assertEqual(sorted(o[0] for o in outputs), sorted(expected))
         for label, blob, *_ in outputs:
             self.assert_records(blob, label, expected[label])
 

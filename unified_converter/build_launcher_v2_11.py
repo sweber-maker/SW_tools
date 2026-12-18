@@ -92,14 +92,15 @@ def build():
     assert 'VERSION = "2.03"' in sources['routing']
     sources['v3_engine']=sources['v3_engine'].replace("VERSION = '2.03'","VERSION = '2.05'",1)
     sources['routing']=sources['routing'].replace('VERSION = "2.03"','VERSION = "2.05"',1)
-    sources['v3_engine']=(ROOT/'v3_engine_v2_10.py').read_text()
+    sources['v3_engine']=(ROOT/'v3_engine_v2_11.py').read_text()
     sources['ec_engine']=(ROOT/'ec_engine_v2_11.py').read_text()
     sources['routing']=(ROOT/'routing_v2_11.py').read_text()
     sources['intake']=(ROOT/'intake_v2_06.py').read_text()
     sources['wells']=(ROOT/'wells_v2_08.py').read_text()
     sources['addons']=(ROOT/'addons_v2_08.py').read_text()
     sources['signals']=(ROOT/'signals_v2_05.py').read_text()
-    sources['genes']=(ROOT/'genes_v2_09.py').read_text()
+    sources['genes']=(ROOT/'genes_v2_11.py').read_text()
+    sources['constructs']=(ROOT/'constructs_v2_11.py').read_text()
     runtime_source=(ROOT/'runtime_v2_11.py').read_text()
     files={'sources.json':json.dumps(sources,ensure_ascii=True).encode(),
            'runtime.py':runtime_source.encode(),

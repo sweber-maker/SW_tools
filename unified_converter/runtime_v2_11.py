@@ -51,7 +51,7 @@ def initialize(sources, directory):
     namespace.update({key:extra[key] for key in ('inspect_v42','fallback_table','ExtraConstructError')})
     genes={'__name__':'unified_genes'}
     exec(compile(sources['genes'],'embedded_genes','exec'),genes)
-    namespace.update({key:genes[key] for key in ('convert_extra','catalog_vector','plan','read_cellline','codon_rows_for','codon_csv')})
+    namespace.update({key:genes[key] for key in ('convert_extra','catalog_vector','plan','read_cellline','codon_rows_for','codon_csv','construct_order')})
     def guarded(fn):
         def call(blob,*args,**kwargs):
             blob,_=intake['normalize'](blob)

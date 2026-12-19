@@ -1,0 +1,77 @@
+name: Build JSDT local web app bundle
+
+# Rebuilds the self-contained JSDT local web app ZIP (engine + webapp) whenever
+# anything under jsdt_optimizer/ changes, so the prod copy can always be refreshed
+# from a known-good, reproducible build. The ZIP is published as a workflow artifact
+# (named with the engine + app versions) and attached to any GitHub Release.
+on:
+  push:
+    paths:
+      - "jsdt_optimizer/worker.py"
+      - "jsdt_optimizer/requirements.txt"
+      - "jsdt_optimizer/webapp/**"
+      - ".github/workflows/build-jsdt-webapp.yml"
+  pull_request:
+    paths:
+      - "jsdt_optimizer/worker.py"
+      - "jsdt_optimizer/requirements.txt"
+      - "jsdt_optimizer/webapp/**"
+      - ".github/workflows/build-jsdt-webapp.yml"
+  workflow_dispatch: {}
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build the bundle
+        id: build
+        run: |
+          set -euo pipefail
+          # package.py reads the engine version from worker.py and the app version
+          # from webapp/app.py, and writes jsdt_optimizer_local_webapp_eng<e>_app<a>.zip.
+          # Capture the exact path from its "Wrote <path>" line (not a glob), so a
+          # stale build/ can never pick the wrong zip.
+          out="$(python jsdt_optimizer/webapp/package.py --out jsdt_optimizer/webapp/build)"
+          echo "$out"
+          zip_path="$(printf '%s\n' "$out" | sed -n 's/^Wrote \(.*\.zip\)  .*/\1/p' | head -1)"
+          test -n "$zip_path" && test -f "$zip_path"
+          echo "zip_path=${zip_path}" >> "$GITHUB_OUTPUT"
+          echo "zip_name=$(basename "${zip_path}")" >> "$GITHUB_OUTPUT"
+
+      - name: Smoke-test the bundle
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d)"
+          unzip -q "${{ steps.build.outputs.zip_path }}" -d "$work"
+          root="$(find "$work" -maxdepth 1 -type d -name 'jsdt_optimizer_webapp_v*' | head -1)"
+          # The layout must let `python app.py` find ../worker.py, and both must compile.
+          test -f "$root/worker.py"
+          test -f "$root/webapp/app.py"
+          python -m py_compile "$root/worker.py" "$root/webapp/app.py"
+          echo "Bundle layout and syntax OK: ${{ steps.build.outputs.zip_name }}"
+
+      - name: Upload bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.build.outputs.zip_name }}
+          path: ${{ steps.build.outputs.zip_path }}
+          if-no-files-found: error
+
+      - name: Attach bundle to release
+        if: github.event_name == 'release'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ steps.build.outputs.zip_path }}

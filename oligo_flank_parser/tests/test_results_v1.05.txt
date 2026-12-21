@@ -1,6 +1,7 @@
 test_chunked_upload_reassembles (test_oligo_flank_parser.FlankTests.test_chunked_upload_reassembles) ... ok
 test_chunked_upload_reports_errors (test_oligo_flank_parser.FlankTests.test_chunked_upload_reports_errors) ... ok
 test_csv_with_header (test_oligo_flank_parser.FlankTests.test_csv_with_header) ... ok
+test_current_template_is_oct_2026 (test_oligo_flank_parser.FlankTests.test_current_template_is_oct_2026) ... ok
 test_fasta_multiline (test_oligo_flank_parser.FlankTests.test_fasta_multiline) ... ok
 test_find_flanks (test_oligo_flank_parser.FlankTests.test_find_flanks) ... ok
 test_flanks_do_not_overlap (test_oligo_flank_parser.FlankTests.test_flanks_do_not_overlap) ... ok
@@ -10,15 +11,17 @@ test_mgf_form_existing_flanks_are_kept (test_oligo_flank_parser.FlankTests.test_
 test_mgf_form_input (test_oligo_flank_parser.FlankTests.test_mgf_form_input) ... ok
 test_notebook_embeds_current_module (test_oligo_flank_parser.FlankTests.test_notebook_embeds_current_module) ... ok
 test_notebook_uses_chunked_callback (test_oligo_flank_parser.FlankTests.test_notebook_uses_chunked_callback) ... ok
+test_older_mar_2026_form_filled_in_place (test_oligo_flank_parser.FlankTests.test_older_mar_2026_form_filled_in_place) ... ok
 test_rejects_aa_form (test_oligo_flank_parser.FlankTests.test_rejects_aa_form) ... ok
 test_rejects_single_and_non_dna (test_oligo_flank_parser.FlankTests.test_rejects_single_and_non_dna) ... ok
+test_sequence_styles_follow_template (test_oligo_flank_parser.FlankTests.test_sequence_styles_follow_template) ... ok
 test_short_flank_warning (test_oligo_flank_parser.FlankTests.test_short_flank_warning) ... ok
 test_tsv_sequence_only (test_oligo_flank_parser.FlankTests.test_tsv_sequence_only) ... ok
 test_txt_plain (test_oligo_flank_parser.FlankTests.test_txt_plain) ... ok
 test_xlsx_plain_list (test_oligo_flank_parser.FlankTests.test_xlsx_plain_list) ... ok
-test_private_fixtures (test_oligo_flank_parser.PrivateFixtureTests.test_private_fixtures) ... ok
+test_private_fixtures (test_oligo_flank_parser.PrivateFixtureTests.test_private_fixtures) ... skipped 'OFP_PRIVATE_FIXTURES not set; private fixtures NOT tested'
 
 ----------------------------------------------------------------------
-Ran 19 tests in 12.327s
+Ran 22 tests in 5.140s
 
-OK
+OK (skipped=1)

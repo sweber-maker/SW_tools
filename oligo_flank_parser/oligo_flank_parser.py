@@ -3,12 +3,14 @@
 Finds the shared 5' and 3' constant flanks of a sequence list, trims them from every
 sequence, and writes:
 
-* ``<stem>_parsed_v<VERSION>.xlsx`` - the MGF submission form with the flanks in
-  'Order design and details'!D14 / D17 and the trimmed sequences in 'Sequence Input'!B.
+* ``<stem>_parsed_v<VERSION>.xlsx`` - the MGF submission form with the flanks in the
+  'Order design and details' upstream / downstream flank cells (D15 / D18 on the Oct 2026
+  form, D14 / D17 on the older Mar 2026 form) and the trimmed sequences in 'Sequence Input'!B.
 * ``<stem>_parsed_v<VERSION>.csv`` - Name, 5' Flank, Sequence, 3' Flank.
 
 Accepted inputs: a filled MGF submission form (.xlsx), or a plain sequence list in
-.csv/.tsv, .xlsx, FASTA or .txt. A plain list is placed into the blank MGF template.
+.csv/.tsv, .xlsx, FASTA or .txt. A plain list is placed into the blank Oct 2026 MGF template. The flank and format cells are
+found by their labels in column B, so filled forms of either layout are read and written.
 
 The form is edited at the XML level so its formulas, dropdowns, protection and images
 are kept exactly as Twist ships them.
@@ -22,22 +24,26 @@ import re
 import zipfile
 from pathlib import Path
 
-VERSION = "1.04"
+VERSION = "1.05"
 SUFFIX = "_parsed_v" + VERSION
 ORDER_SHEET = "Order design and details"
 SEQUENCE_SHEET = "Sequence Input"
 FIRST_SEQUENCE_ROW = 3
 MAX_SEQUENCES = 696000
-SOFT_SEQUENCE_LIMIT = 300000
 MIN_FLANK_BP = 20
-UPSTREAM_CELL = "D14"
-DOWNSTREAM_CELL = "D17"
-FORMAT_CELL = "D10"
+# Labels in column B of 'Order design and details' that mark each input row (value in D).
+LAYOUT_LABELS = {
+    "format": "DNA OR AA VARIANT SEQUENCES",
+    "upstream": "UPSTREAM CONSTANT FLANK",
+    "downstream": "DOWNSTREAM CONSTANT FLANK",
+}
+CURRENT_LAYOUT = {"format": 10, "upstream": 15, "downstream": 18}  # Oct 2026 form
+LAYOUT_SCAN_ROWS = 60
 IUPAC_DNA = set("ACGTRYSWKMBDHVN")
 STRICT_DNA = set("ACGT")
 TEXT_EXTENSIONS = {".csv", ".tsv", ".txt", ".fasta", ".fa", ".fna", ".fas", ".seq"}
 EXCEL_EXTENSIONS = {".xlsx", ".xlsm"}
-TEMPLATE_NAME = "MGF_SubmissionForm_Mar_2026.xlsx"
+TEMPLATE_NAME = "MGF_SubmissionForm_Oct_2026.xlsx"
 _HERE = Path(__file__).resolve().parent if "__file__" in globals() else Path.cwd()
 DEFAULT_TEMPLATE = _HERE / "templates" / TEMPLATE_NAME
 
@@ -206,8 +212,39 @@ def is_mgf_form(blob):
     return ORDER_SHEET in names and SEQUENCE_SHEET in names
 
 
+def _layout_from_rows(rows):
+    """Map label rows to their row numbers from (row, column-B text) pairs."""
+    layout = {}
+    for row, label in rows:
+        text = re.sub(r"\s+", " ", str(label or "")).strip().upper()
+        for key, wanted in LAYOUT_LABELS.items():
+            if key not in layout and text.startswith(wanted):
+                layout[key] = row
+    missing = [LAYOUT_LABELS[k] for k in LAYOUT_LABELS if k not in layout]
+    if missing:
+        raise ParseError("This MGF form's 'Order design and details' tab has no "
+                         + " / ".join(repr(m.title()) for m in missing)
+                         + " row; the form layout is not recognised.")
+    return layout
+
+
+def form_layout(blob):
+    """Return {'format': row, 'upstream': row, 'downstream': row} for a form's order tab."""
+    import warnings
+    import openpyxl
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        wb = openpyxl.load_workbook(io.BytesIO(blob), read_only=True, data_only=True)
+    try:
+        return _layout_from_rows(
+            (i, r[0]) for i, r in enumerate(wb[ORDER_SHEET].iter_rows(
+                min_row=1, max_row=LAYOUT_SCAN_ROWS, min_col=2, max_col=2, values_only=True), 1) if r)
+    finally:
+        wb.close()
+
+
 def read_mgf_form(blob):
-    """Return (ordered {row:(name,seq)}, upstream, downstream, format).
+    """Return (ordered {row:(name,seq)}, upstream, downstream, format, layout).
 
     Streams both sheets with openpyxl's read-only reader so a 700k-row form (tens of MB
     of XML) is read in a single forward pass instead of a whole-document regex scan.
@@ -218,11 +255,14 @@ def read_mgf_form(blob):
         warnings.simplefilter("ignore")
         wb = openpyxl.load_workbook(io.BytesIO(blob), read_only=True, data_only=True)
     try:
+        order_rows = list(wb[ORDER_SHEET].iter_rows(min_row=1, max_row=LAYOUT_SCAN_ROWS,
+                                                     min_col=2, max_col=4, values_only=True))
+        layout = _layout_from_rows((i, r[0]) for i, r in enumerate(order_rows, 1) if r)
         order_vals = {}
-        for row in wb[ORDER_SHEET].iter_rows(min_row=10, max_row=17, min_col=4, max_col=4):
-            for cell in row:
-                if cell.coordinate in (UPSTREAM_CELL, DOWNSTREAM_CELL, FORMAT_CELL):
-                    order_vals[cell.coordinate] = ("" if cell.value is None else str(cell.value)).strip()
+        for key, row in layout.items():
+            values = order_rows[row - 1]
+            value = values[2] if len(values) > 2 else None
+            order_vals[key] = ("" if value is None else str(value)).strip()
         rows, orphans = {}, []
         for offset, values in enumerate(
                 wb[SEQUENCE_SHEET].iter_rows(min_row=FIRST_SEQUENCE_ROW, max_col=2, values_only=True)):
@@ -237,8 +277,8 @@ def read_mgf_form(blob):
     if orphans:
         raise ParseError(f"Sequence Input row {min(orphans)} has a name but no sequence "
                          f"({len(orphans)} affected).")
-    return (rows, clean_sequence(order_vals.get(UPSTREAM_CELL)),
-            clean_sequence(order_vals.get(DOWNSTREAM_CELL)), order_vals.get(FORMAT_CELL, ""))
+    return (rows, clean_sequence(order_vals.get("upstream")),
+            clean_sequence(order_vals.get("downstream")), order_vals.get("format", ""), layout)
 
 
 def _xml_text(value):
@@ -330,6 +370,24 @@ def _force_recalc(workbook_xml):
                   + ' fullCalcOnLoad="1"' + m.group(2) + ">", workbook_xml, count=1)
 
 
+def _data_row_styles(sheet_xml, start_row=FIRST_SEQUENCE_ROW):
+    """Return the A/B cell styles of the first data row and of the row after it.
+
+    Style indexes differ between form releases (the Mar 2026 form uses 61/70/62, the
+    Oct 2026 form 58/66/59), so they are read from the template rather than hard-coded.
+    """
+    found = {}
+    for m in _ROW_RE.finditer(sheet_xml):
+        row = int(m.group(1))
+        if row in (start_row, start_row + 1):
+            found[row] = {c.group(1): (re.search(r'\bs="(\d+)"', c.group(3)) or [None, ""])[1]
+                          for c in _CELL_RE.finditer(m.group(3)) if c.group(1) in ("A", "B")}
+        if row > start_row + 1:
+            break
+    first = found.get(start_row, {})
+    return first, found.get(start_row + 1, first)
+
+
 def _build_sequence_sheet(template_xml, row_cells, start_row=FIRST_SEQUENCE_ROW):
     """Regenerate the Sequence Input body instead of editing the template's ~700k blank rows.
 
@@ -352,14 +410,17 @@ def _build_sequence_sheet(template_xml, row_cells, start_row=FIRST_SEQUENCE_ROW)
             else:
                 break
         header = "".join(header_parts)
+    first, rest = _data_row_styles(template_xml, start_row)
     out = [prefix, header]
     for row in sorted(row_cells):
         cells = row_cells[row]
         name = cells.get("A")
-        pieces = [f'<c r="A{row}" s="61" t="inlineStr"><is><t>{_xml_text(name)}</t></is></c>'
-                  if name else f'<c r="A{row}" s="61"/>']
-        bstyle = "70" if row == start_row else "62"  # row 3 carries a distinct style in the template
-        pieces.append(f'<c r="B{row}" s="{bstyle}" t="inlineStr"><is><t>'
+        styles = first if row == start_row else rest  # the first data row has its own style
+        astyle = f' s="{styles["A"]}"' if styles.get("A") else ""
+        bstyle = f' s="{styles["B"]}"' if styles.get("B") else ""
+        pieces = [f'<c r="A{row}"{astyle} t="inlineStr"><is><t>{_xml_text(name)}</t></is></c>'
+                  if name else f'<c r="A{row}"{astyle}/>']
+        pieces.append(f'<c r="B{row}"{bstyle} t="inlineStr"><is><t>'
                       f'{_xml_text(cells.get("B", ""))}</t></is></c>')
         pieces.append(f'<c r="AF{row}"><f>IF(B{row}="","",LEN(B{row}))</f></c>')
         out.append(f'<row r="{row}">{"".join(pieces)}</row>')
@@ -383,7 +444,9 @@ def _drop_calc_chain(name, data, zf):
     return data
 
 
-def write_mgf_form(base_blob, sequence_rows, upstream, downstream, set_format_dna=False):
+def write_mgf_form(base_blob, sequence_rows, upstream, downstream, set_format_dna=False, layout=None):
+    if layout is None:
+        layout = form_layout(base_blob)
     with zipfile.ZipFile(io.BytesIO(base_blob)) as zf:
         paths = _sheet_paths(zf)
         replaced = {
@@ -391,9 +454,9 @@ def write_mgf_form(base_blob, sequence_rows, upstream, downstream, set_format_dn
                 zf.read(paths[SEQUENCE_SHEET]).decode("utf-8"), sequence_rows).encode("utf-8"),
             "xl/workbook.xml": _force_recalc(zf.read("xl/workbook.xml").decode("utf-8")).encode("utf-8"),
         }
-        order_updates = {14: {"D": upstream}, 17: {"D": downstream}}
+        order_updates = {layout["upstream"]: {"D": upstream}, layout["downstream"]: {"D": downstream}}
         if set_format_dna:
-            order_updates[10] = {"D": "DNA"}
+            order_updates[layout["format"]] = {"D": "DNA"}
         replaced[paths[ORDER_SHEET]] = _drop_cached_results(
             _rewrite_rows(zf.read(paths[ORDER_SHEET]).decode("utf-8"), order_updates)).encode("utf-8")
         out = io.BytesIO()
@@ -420,7 +483,7 @@ def parse_file(filename, blob, template_loader=None):
     warnings_ = []
     if ext in EXCEL_EXTENSIONS and is_mgf_form(blob):
         mode = "MGF form"
-        rows, old_up, old_down, fmt = read_mgf_form(blob)
+        rows, old_up, old_down, fmt, layout = read_mgf_form(blob)
         if fmt.upper() == "AA":
             raise ParseError("This form is set to AA variant sequences. The flank parser only "
                              "handles DNA; set 'DNA or AA' to DNA and resubmit.")
@@ -430,6 +493,10 @@ def parse_file(filename, blob, template_loader=None):
         names = [rows[r][0] for r in row_ids]
         seqs = [rows[r][1] for r in row_ids]
         base = blob
+        if layout != CURRENT_LAYOUT:
+            warnings_.append("This is an older MGF form layout (flanks in D{upstream}/D{downstream}); "
+                             "it was filled in place. New orders should use the Oct 2026 form."
+                             .format(**layout))
     elif ext in EXCEL_EXTENSIONS or ext in TEXT_EXTENSIONS:
         mode = "sequence list"
         if ext in EXCEL_EXTENSIONS:
@@ -445,14 +512,12 @@ def parse_file(filename, blob, template_loader=None):
         if template_loader is None:
             template_loader = DEFAULT_TEMPLATE.read_bytes
         base = template_loader()
+        layout = None
     else:
         raise ParseError("Unsupported file type. Use .xlsx, .csv, .tsv, .txt or FASTA.")
 
     if len(seqs) > MAX_SEQUENCES:
         raise ParseError(f"{len(seqs):,} sequences exceeds the form limit of {MAX_SEQUENCES:,}.")
-    if len(seqs) > SOFT_SEQUENCE_LIMIT:
-        warnings_.append(f"{len(seqs):,} sequences is above the form's {SOFT_SEQUENCE_LIMIT:,} "
-                         "soft limit; the form flags this and Twist may ask you to split the pool.")
     five, three, inserts = find_flanks(seqs)
     if old_up or old_down:
         warnings_.append("The form already had flanks; the detected shared sequence was added "
@@ -471,7 +536,8 @@ def parse_file(filename, blob, template_loader=None):
         if name:  # the sheet is rewritten wholesale, so names must be re-emitted for both modes
             cells["A"] = name
         updates[row] = cells
-    xlsx = write_mgf_form(base, updates, upstream, downstream, set_format_dna=(mode == "sequence list"))
+    xlsx = write_mgf_form(base, updates, upstream, downstream, set_format_dna=(mode == "sequence list"),
+                          layout=layout)
 
     width = len(str(len(inserts)))
     csv_buf = io.StringIO()

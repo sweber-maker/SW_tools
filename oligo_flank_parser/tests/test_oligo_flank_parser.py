@@ -17,6 +17,7 @@ import openpyxl  # noqa: E402
 UP = "ACTGACTGCAGTCGTACGATGCAAGT"      # 26 bp
 DOWN = "GGATCCTTGACGCAGTTCAGCTAG"       # 24 bp
 TEMPLATE = ofp.DEFAULT_TEMPLATE.read_bytes()
+MAR_TEMPLATE = (ROOT / "templates" / "MGF_SubmissionForm_Mar_2026.xlsx").read_bytes()
 
 
 def synthetic(n=12, seed=7):
@@ -36,9 +37,9 @@ def load(blob):
         return openpyxl.load_workbook(io.BytesIO(blob), read_only=True)
 
 
-def form_with(names, seqs, up="", down=""):
+def form_with(names, seqs, up="", down="", template=TEMPLATE):
     updates = {i + 3: ({"A": n} if n else {}) | {"B": s} for i, (n, s) in enumerate(zip(names, seqs))}
-    return ofp.write_mgf_form(TEMPLATE, updates, up, down)
+    return ofp.write_mgf_form(template, updates, up, down)
 
 
 class FlankTests(unittest.TestCase):
@@ -47,7 +48,7 @@ class FlankTests(unittest.TestCase):
         self.full = [UP + s + DOWN for s in self.inserts]
         self.names = [f"var_{i}" for i in range(len(self.full))]
 
-    def check(self, result, names=None):
+    def check(self, result, names=None, up_cell="D15", down_cell="D18"):
         self.assertEqual(result["five_prime"], UP)
         self.assertEqual(result["three_prime"], DOWN)
         self.assertEqual(result["count"], len(self.inserts))
@@ -61,8 +62,8 @@ class FlankTests(unittest.TestCase):
             self.assertEqual([r[0] for r in rows[1:]], names)
         wb = load(result["files"][stem + ".xlsx"])
         order = wb[ofp.ORDER_SHEET]
-        self.assertEqual(order["D14"].value, UP)
-        self.assertEqual(order["D17"].value, DOWN)
+        self.assertEqual(order[up_cell].value, UP)
+        self.assertEqual(order[down_cell].value, DOWN)
         self.assertEqual(order["D10"].value, "DNA")
         last = 2 + len(self.inserts)
         seq_rows = list(wb[ofp.SEQUENCE_SHEET].iter_rows(min_row=3, max_row=last, max_col=2, values_only=True))
@@ -86,6 +87,35 @@ class FlankTests(unittest.TestCase):
         blob = form_with(self.names, self.full)
         self.check(ofp.parse_file("Customer_MGF.xlsx", blob), self.names)
 
+    def test_current_template_is_oct_2026(self):
+        self.assertEqual(ofp.TEMPLATE_NAME, "MGF_SubmissionForm_Oct_2026.xlsx")
+        self.assertEqual(ofp.form_layout(TEMPLATE), ofp.CURRENT_LAYOUT)
+        self.assertEqual(ofp.form_layout(MAR_TEMPLATE), {"format": 10, "upstream": 14, "downstream": 17})
+
+    def test_older_mar_2026_form_filled_in_place(self):
+        blob = form_with(self.names, self.full, template=MAR_TEMPLATE)
+        result = ofp.parse_file("Old_MGF.xlsx", blob)
+        self.check(result, self.names, up_cell="D14", down_cell="D17")
+        self.assertTrue(any("older MGF form" in w for w in result["warnings"]))
+        out = next(v for k, v in result["files"].items() if k.endswith(".xlsx"))
+        order = load(out)[ofp.ORDER_SHEET]
+        self.assertIn("UPSTREAM", order["B14"].value)  # labels untouched, values beside them
+
+    def test_sequence_styles_follow_template(self):
+        expected = {}
+        for label, template in (("oct", TEMPLATE), ("mar", MAR_TEMPLATE)):
+            with zipfile.ZipFile(io.BytesIO(template)) as zf:
+                xml = zf.read(ofp._sheet_paths(zf)[ofp.SEQUENCE_SHEET]).decode()
+            first, rest = ofp._data_row_styles(xml)
+            expected[label] = (first, rest)
+            built = ofp._build_sequence_sheet(xml, {3: {"A": "a", "B": "ACGT"}, 4: {"A": "b", "B": "ACGT"}})
+            self.assertIn(f'<c r="A3" s="{first["A"]}"', built)
+            self.assertIn(f'<c r="B3" s="{first["B"]}"', built)
+            self.assertIn(f'<c r="A4" s="{rest["A"]}"', built)
+            self.assertIn(f'<c r="B4" s="{rest["B"]}"', built)
+        self.assertEqual(expected["oct"], ({"A": "58", "B": "66"}, {"A": "58", "B": "59"}))
+        self.assertEqual(expected["mar"], ({"A": "61", "B": "70"}, {"A": "61", "B": "62"}))
+
     def test_mgf_form_existing_flanks_are_kept(self):
         blob = form_with(self.names, [s[5:-4] for s in self.full], up=UP[:5], down=DOWN[-4:])
         result = ofp.parse_file("prefilled.xlsx", blob)
@@ -98,7 +128,9 @@ class FlankTests(unittest.TestCase):
 
     def test_csv_with_header(self):
         text = "name,sequence\n" + "".join(f"{n},{s}\n" for n, s in zip(self.names, self.full))
-        self.check(ofp.parse_file("list.csv", text.encode()), self.names)
+        result = ofp.parse_file("list.csv", text.encode())
+        self.check(result, self.names)
+        self.assertFalse(result["warnings"])
 
     def test_tsv_sequence_only(self):
         text = "Sequence\n" + "\n".join(s.lower() for s in self.full)

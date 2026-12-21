@@ -1,5 +1,13 @@
 # Oligo flank parser changelog
 
+## 1.05 — 2026-12-21
+- Output form is now the **Oct 2026** MGF submission form (`templates/MGF_SubmissionForm_Oct_2026.xlsx`). A plain list such as a `name,sequence` CSV has its shared flanks split off and is entered into that form: upstream flank in D15, downstream flank in D18, DNA in D10, names and trimmed sequences in Sequence Input A/B from row 3.
+- Flank and format cells are located by their column-B labels instead of fixed addresses, because the Oct 2026 form moved them down one row (D14/D17 → D15/D18). Filled Mar 2026 forms are still read and filled in place, with a warning that the layout is older.
+- Sequence Input cell styles are read from the form instead of being hard-coded (the Oct 2026 form renumbered them).
+- Dropped the 300,000-sequence soft-limit warning: the Oct 2026 form accepts up to 696,000 sequences, which remains the hard limit.
+- Verified on the supplied 23-sequence example: 32 bp 5′ flank, 48 bp 3′ flank, every validation check on the form passes after recalculation (only Project Name is left for the customer).
+- The Mar 2026 template is kept in `templates/` for regression tests of older forms.
+
 ## 1.04 — 2026-12-04
 - Fixed the Colab output frame crashing (grey "sad face") on large files, and made the UI dark-mode friendly. The widget no longer holds the whole upload or the result in the memory-limited output frame: the file is read in small raw slices and sent chunked, and the parsed ZIP is written on the kernel and delivered with Colab's own downloader (saved to /content) instead of being passed back through the frame. Verified in a browser that a 5 MB file reassembles byte-for-byte.
 - All text now inherits the notebook's theme color so it is legible in Colab dark mode; panels are translucent and only buttons/links are white-on-color.

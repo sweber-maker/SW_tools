@@ -12,6 +12,18 @@
         "min_length": 300,
         "max_length": 342
       }
+    },
+    {
+      "file": "test_MGF_tool.csv",
+      "sha256": "9ca3e1e052047492c45a50eb0015ba5208d620cc14e6827015e75e472a0f12ce",
+      "expect": {
+        "mode": "sequence list",
+        "count": 23,
+        "five_prime": "CTTGGCTTTCCGCAATGGTAGGGTCTCAGTCA",
+        "three_prime": "GTCACTGTCTCTTCCGGCAGTCGAGACCCGCTTAGGCCTTAAGGTCCA",
+        "min_length": 327,
+        "max_length": 360
+      }
     }
   ]
 }

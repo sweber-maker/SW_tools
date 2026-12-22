@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.12
+
+- v3.1 output: **Normalization** and **Aliquoting** are now recorded as free text. The request is written to the notes column (`Order Details!C9` / `C11`) and the dropdown cell (`B9` / `B11`) is left blank, so no concentration or aliquot split is ever selected on the customer's behalf — including when the request exactly matches a template option. A source note on the same row is appended after the request, separated by `; `.
+- Each move is reported as `normalization request moved to the notes column; dropdown left blank` (and the aliquoting equivalent), so the validation report still shows what was asked for.
+- Every other Order Details row (scale, pooling, cell line, purification, elution buffer, buffer exchange, sterile filtration, shipping container, …) keeps its existing dropdown mapping. EC_upload, v4.2, genes and codon-optimization outputs are unchanged from 2.11.
+- Validation: 143 synthetic/launcher/reference checks pass (10 new, 1 updated for the new behaviour).
+
 ## 2.11
 
 - Split a mixed one/two-chain input across **every** output, not EC_upload alone: v3.1 and v4.2 are now emitted once per chain count (`_1chain` / `_2chain`), and a mixed v4.2 upload also comes back as v4.2. Uniform inputs keep their existing single outputs and names.

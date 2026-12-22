@@ -1,0 +1,9 @@
+{
+  "version": "2.12",
+  "bundle_filename": "unified_v2.12.zip",
+  "bundle_sha256": "dfc4d48102d8f1ab6eadcfba7404b716fec7e90507aebfe281485d59103b1608",
+  "bundle_url": "https://raw.githubusercontent.com/sweber-maker/SW_tools/bf3f24a2210a15cbec958e3b7be051a216d66791/unified_converter/releases/unified_v2.12.zip",
+  "bundle_bytes": 538245,
+  "notebook_bytes": 3624,
+  "notebook_sha256": "7cf2f33e48735e7b32ad17678b70daa33dcc032b6adf89f1f2c4b9035d2f188b"
+}

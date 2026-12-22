@@ -1,0 +1,26 @@
+{
+  "version": "2.12",
+  "notebook_sha256": "7cf2f33e48735e7b32ad17678b70daa33dcc032b6adf89f1f2c4b9035d2f188b",
+  "bundle_sha256": "dfc4d48102d8f1ab6eadcfba7404b716fec7e90507aebfe281485d59103b1608",
+  "checks": {
+    "order_notes_tests": 10,
+    "chain_split_tests": 14,
+    "construct_order_tests": 11,
+    "vector_and_signal_tests": 13,
+    "genes_route_tests": 14,
+    "well_and_addon_tests": 14,
+    "first_record_tests": 8,
+    "signal_tests": 18,
+    "incomplete_design_tests": 6,
+    "intake_tests": 17,
+    "launcher_tests": 10,
+    "summit_reference_tests": 8
+  },
+  "passed": 143,
+  "failed": 0,
+  "available_private_cases": [],
+  "notes": [
+    "Normalization (Order Details row 9) and Aliquoting (row 11) are written to the notes column with the dropdown left blank; every other Order Details row keeps its 2.11 dropdown mapping.",
+    "No private customer workbook was rerun this session; none is counted as passing."
+  ]
+}

@@ -77,10 +77,11 @@ class SignalTests(unittest.TestCase):
                         w=openpyxl.load_workbook(io.BytesIO(content),data_only=True);s=w['Data entry'];h={N['norm'](c.value):c.column for c in s[3] if c.value}
                         self.assertEqual(s.cell(4,h['vhleadersequencedna']).value,DEFAULT)
                         self.assertEqual((meta['constructs'],meta['purification'],meta['container']),(chains,expected,container));w.close()
-    def test_v3_normalization_concentration_label(self):
+    def test_v3_normalization_goes_to_notes_not_dropdown(self):
+        # 2.12: normalization is recorded as free text; the dropdown cell stays blank.
         w=openpyxl.load_workbook(io.BytesIO(source()));settings=w.create_sheet('Antibody Settings');settings.append(['Scale*','1mL Purified']);settings.append(['Normalization','0.5 mg/mL ']);out=io.BytesIO();w.save(out);w.close()
         content,_,_=N['convert_v3'](out.getvalue());w=openpyxl.load_workbook(io.BytesIO(content),data_only=True)
-        self.assertEqual(w['Order Details']['B9'].value,'0.5 mg/mL Normalization');w.close()
+        self.assertIsNone(w['Order Details']['B9'].value);self.assertEqual(w['Order Details']['C9'].value,'0.5 mg/mL');w.close()
     def test_paired_csv_route_survives_signal_correction(self):
         blob=b'IgG Name,Construct Name (DNA),Insert Sequence (DNA)\nExample,Example_VH,ATGAAA\nExample,Example_VL,ATGCCC\n'
         kind,outputs=N['process_one'](blob,'paired.csv');self.assertEqual([item[0] for item in outputs],['EC_upload','v4.2','v3.1'])

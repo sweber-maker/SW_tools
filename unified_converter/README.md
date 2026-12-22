@@ -1,8 +1,16 @@
-# Antibodies order format converter — version 2.11
+# Antibodies order format converter — version 2.12
 
 [Open START_HERE in Google Colab](https://colab.research.google.com/github/sweber-maker/SW_tools/blob/main/START_HERE.ipynb)
 
-Click ▶ once, then drag one or multiple XLSX/CSV files into the upload area or click **Choose files**. Each upload gets its own ZIP named `original upload_converted_v2.11.zip`; every generated file inside retains that source name and release version. The 3.5 KB launcher loads a checksum-verified runtime package after ▶, avoiding the huge embedded code line in older notebooks. See [the 2.04 launcher notes](LAUNCHER_V2_04.md). The release retains the 2.05 signal-field corrections described below.
+Click ▶ once, then drag one or multiple XLSX/CSV files into the upload area or click **Choose files**. Each upload gets its own ZIP named `original upload_converted_v2.12.zip`; every generated file inside retains that source name and release version. The 3.5 KB launcher loads a checksum-verified runtime package after ▶, avoiding the huge embedded code line in older notebooks. See [the 2.04 launcher notes](LAUNCHER_V2_04.md). The release retains the 2.05 signal-field corrections described below.
+
+## Normalization and aliquoting notes in 2.12
+
+In the v3.1 output, **Normalization** and **Aliquoting** are recorded as free text: the request is
+written to the Order Details notes column (`C9` / `C11`) and the dropdown cell (`B9` / `B11`) is
+left blank, even when the request matches a template option word for word. A note on the same
+source row is appended after the request. Every other Order Details row keeps its dropdown
+mapping. See [release details](RELEASE_V2_12.md).
 
 ## Chain-count splits, formulas and construct order in 2.11
 

@@ -439,6 +439,47 @@ class FlankTests(unittest.TestCase):
         self.assertIn("file.slice", html)      # upload read in slices
         self.assertNotIn("result.data", html)  # big result bytes never enter the frame
 
+    def test_notebook_has_a_working_drive_cell(self):
+        """Very large files skip the browser: the second cell reads and writes Drive."""
+        import json
+        import types
+        nb = json.loads((ROOT / "Oligo_Flank_Parser.ipynb").read_text())
+        self.assertEqual([c["id"] for c in nb["cells"]], ["intro", "parser", "drive"])
+        code = "".join(nb["cells"][2]["source"])
+        compile(code, "drive_cell", "exec")          # the generated cell must be valid Python
+        self.assertIn("drive.mount", code)
+        self.assertIn("gdown", code)                 # a sharing link is downloaded on the kernel
+        self.assertIn("parse_to_zip", code)          # and parsed straight from disk
+
+        # It parses a path on the runtime and writes the ZIP where it is told to.
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / "codon_opt.xlsx"
+            source.write_bytes(self.results_workbook())
+            out = Path(folder) / "results"
+            out.mkdir()
+            body = (code.replace('FILE = ""', f"FILE = {str(source)!r}")
+                        .replace('OUTPUT_FOLDER = ""', f"OUTPUT_FOLDER = {str(out)!r}")
+                        .replace('WORK = "/content"', f"WORK = {folder!r}"))
+            colab = types.ModuleType("google.colab")
+            colab.files = types.SimpleNamespace(download=lambda path: None)
+            colab.drive = types.SimpleNamespace(mount=lambda point: self.fail("should not mount"))
+            saved = dict(sys.modules)
+            sys.modules.update({"google": types.ModuleType("google"), "google.colab": colab,
+                                "google.colab.files": colab.files,
+                                "google.colab.drive": colab.drive})
+            sys.modules["oligo_flank_parser"] = ofp
+            try:
+                exec(compile(body, "drive_cell", "exec"),
+                     {"__name__": "__main__", "_template": lambda: TEMPLATE})
+            finally:
+                sys.modules.clear()
+                sys.modules.update(saved)
+            stem = "codon_opt_parsed_v" + ofp.VERSION
+            self.assertEqual([p.name for p in out.iterdir()], [stem + ".zip"])
+            with zipfile.ZipFile(out / (stem + ".zip")) as zf:
+                self.assertEqual(sorted(zf.namelist()), [stem + ".csv", stem + ".xlsx"])
+
     def test_notebook_embeds_current_module(self):
         import json
         nb = json.loads((ROOT / "Oligo_Flank_Parser.ipynb").read_text())

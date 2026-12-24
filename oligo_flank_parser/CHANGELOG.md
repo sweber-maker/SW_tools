@@ -1,6 +1,11 @@
 # Oligo flank parser changelog
 
-## 1.09 — 2026-12-24
+## 1.10 — 2026-12-24
+- Added a second notebook cell for very large files: paste a Google Drive path or sharing link and the runtime reads the file straight from Drive (mounting it, or downloading the link with `gdown`), parses it from disk, and writes the ZIP back beside the input in Drive or into `OUTPUT_FOLDER`. Nothing crosses the browser in either direction, which is what made a 400 MB upload — and the several-hundred-MB ZIP coming back — unreliable.
+- Results under 50 MB are still downloaded automatically; anything larger is left in Drive with its path printed.
+- The generated cell is compiled and executed in the test suite, including the path-in / ZIP-out round trip, so it cannot drift from the module.
+
+ 1.10 — 2026-12-24
 - Parts are now **evenly sized**, matching the oligo file splitter's `plan_split`: as few forms as possible, rows shared out equally, remainder spread one row at a time. 1,500,000 sequences become three forms of 500,000 rather than 696,000 / 696,000 / 108,000 as in 1.08.
 
 ## 1.08 — 2026-12-24

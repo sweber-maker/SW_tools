@@ -13,6 +13,15 @@ test_mgf_form_blank_names (test_oligo_flank_parser.FlankTests.test_mgf_form_blan
 test_mgf_form_existing_flanks_are_kept (test_oligo_flank_parser.FlankTests.test_mgf_form_existing_flanks_are_kept) ... ok
 test_mgf_form_input (test_oligo_flank_parser.FlankTests.test_mgf_form_input) ... ok
 test_notebook_embeds_current_module (test_oligo_flank_parser.FlankTests.test_notebook_embeds_current_module) ... ok
+test_notebook_has_a_working_drive_cell (test_oligo_flank_parser.FlankTests.test_notebook_has_a_working_drive_cell)
+Very large files skip the browser: the second cell reads and writes Drive. ... Parsing codon_opt.xlsx (7 KB)...
+codon_opt.xlsx (Results tab): 12 sequences
+  5' flank (26 bp): ACTGACTGCAGTCGTACGATGCAAGT
+  3' flank (24 bp): GGATCCTTGACGCAGTTCAGCTAG
+  trimmed lengths: 63-92 bp
+
+Saved: /tmp/tmpq7wcw1yy/results/codon_opt_parsed_v1.10.zip  (58 KB)
+ok
 test_notebook_uses_chunked_callback (test_oligo_flank_parser.FlankTests.test_notebook_uses_chunked_callback) ... ok
 test_older_mar_2026_form_filled_in_place (test_oligo_flank_parser.FlankTests.test_older_mar_2026_form_filled_in_place) ... ok
 test_page_explains_a_dead_runtime (test_oligo_flank_parser.FlankTests.test_page_explains_a_dead_runtime) ... ok
@@ -38,6 +47,6 @@ test_xlsx_plain_list (test_oligo_flank_parser.FlankTests.test_xlsx_plain_list) .
 test_private_fixtures (test_oligo_flank_parser.PrivateFixtureTests.test_private_fixtures) ... skipped 'OFP_PRIVATE_FIXTURES not set; private fixtures NOT tested'
 
 ----------------------------------------------------------------------
-Ran 34 tests in 6.638s
+Ran 35 tests in 7.065s
 
 OK (skipped=1)

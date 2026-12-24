@@ -26,7 +26,7 @@ import re
 import zipfile
 from pathlib import Path
 
-VERSION = "1.09"
+VERSION = "1.10"
 SUFFIX = "_parsed_v" + VERSION
 ORDER_SHEET = "Order design and details"
 SEQUENCE_SHEET = "Sequence Input"

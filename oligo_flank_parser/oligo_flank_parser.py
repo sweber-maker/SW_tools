@@ -26,13 +26,14 @@ import re
 import zipfile
 from pathlib import Path
 
-VERSION = "1.07"
+VERSION = "1.08"
 SUFFIX = "_parsed_v" + VERSION
 ORDER_SHEET = "Order design and details"
 SEQUENCE_SHEET = "Sequence Input"
 RESULTS_SHEET = "Results"
 FIRST_SEQUENCE_ROW = 3
-MAX_SEQUENCES = 696000
+MAX_SEQUENCES = 696000      # sequence rows one MGF form holds
+SPLIT_SIZE = MAX_SEQUENCES  # a larger pool is split across this many per form
 MIN_FLANK_BP = 20
 # Labels in column B of 'Order design and details' that mark each input row (value in D).
 LAYOUT_LABELS = {
@@ -120,6 +121,66 @@ def find_flanks(sequences):
     return seqs[0][:p], (rest[0][len(rest[0]) - q:] if q else ""), inserts
 
 
+def _shrink_prefix(prefix, seq):
+    if seq.startswith(prefix):      # the usual case, and a C-speed check
+        return prefix
+    limit = min(len(prefix), len(seq))
+    i = 0
+    while i < limit and prefix[i] == seq[i]:
+        i += 1
+    return prefix[:i]
+
+
+def _shrink_suffix(suffix, seq):
+    if seq.endswith(suffix):
+        return suffix
+    limit = min(len(suffix), len(seq))
+    i = 0
+    while i < limit and suffix[-1 - i] == seq[-1 - i]:
+        i += 1
+    return suffix[len(suffix) - i:] if i else ""
+
+
+def scan_sequences(records):
+    """Walk a record stream once and return everything the output needs.
+
+    Nothing is kept but the running flanks, so a pool of any size can be measured:
+    ``count``, the shared ``five``/``three`` flanks, the trimmed ``min_length`` and
+    ``max_length``, and whether any sequence holds non-ACGT characters.
+    """
+    count, prefix, suffix = 0, None, None
+    min_len = max_len = 0
+    shortest = ""
+    non_acgt = False
+    for name, seq in records:
+        count += 1
+        if not seq or not set(seq) <= IUPAC_DNA:
+            raise ParseError(f"Sequence {count:,} ({name or 'unnamed'}) is empty or not DNA. "
+                             "Only DNA sequences can be parsed.")
+        if non_acgt is False and not set(seq) <= STRICT_DNA:
+            non_acgt = True
+        if prefix is None:
+            prefix = suffix = seq
+            min_len = max_len = len(seq)
+            shortest = name
+        else:
+            prefix = _shrink_prefix(prefix, seq)
+            suffix = _shrink_suffix(suffix, seq)
+            if len(seq) < min_len:
+                min_len, shortest = len(seq), name
+            max_len = max(max_len, len(seq))
+    if count < 2:
+        raise ParseError("Need at least two sequences to find shared flanks.")
+    five = prefix
+    three = suffix[len(suffix) - max(0, min(len(suffix), min_len - len(five))):] if suffix else ""
+    if min_len - len(five) - len(three) <= 0:
+        raise ParseError(f"Sequence '{shortest or 'unnamed'}' would be entirely flank after "
+                         "trimming. Check for duplicates or flank-only entries.")
+    return {"count": count, "five": five, "three": three, "non_acgt": non_acgt,
+            "min_length": min_len - len(five) - len(three),
+            "max_length": max_len - len(five) - len(three)}
+
+
 # --------------------------------------------------------------------------- plain lists
 
 def _row_to_record(fields):
@@ -197,26 +258,65 @@ def _count_sheet_rows(zf, path):
     return rows
 
 
-def _check_sheet_size(zf, path, label):
-    """Reject an oversized sheet before any of it is read into memory."""
-    last = _sheet_last_row(zf, path)
-    if last is None:
-        last = _count_sheet_rows(zf, path)
-    if last - 1 > MAX_SEQUENCES:
-        raise ParseError(f"The '{label}' tab holds about {last - 1:,} sequences, more than the "
-                         f"form's limit of {MAX_SEQUENCES:,}. Split the pool into files of "
-                         f"{MAX_SEQUENCES:,} sequences or fewer and parse each one.")
+class _SharedStrings:
+    """Random access to a workbook's shared strings without keeping them in memory.
+
+    An Excel-saved results table of several million rows carries a shared-string table
+    far too large for the Colab kernel, so the strings are streamed out to a spool file
+    once and read back by offset; only the offsets (8 bytes each) stay in memory.
+    """
+
+    def __init__(self, zf, spool_dir=None):
+        self._zf, self._spool_dir = zf, spool_dir
+        self._path = self._handle = None
+        self._offsets = None
+
+    def _build(self):
+        import array
+        import tempfile
+        import xml.etree.ElementTree as ET
+        self._offsets = array.array("q", [0])
+        try:
+            info = self._zf.getinfo("xl/sharedStrings.xml")
+        except KeyError:
+            return
+        spool = tempfile.NamedTemporaryFile(prefix="ofp_strings_", dir=self._spool_dir, delete=False)
+        self._path = Path(spool.name)
+        si_tag = f"{{{NS_MAIN}}}si"
+        position = 0
+        with spool:
+            with self._zf.open(info) as handle:
+                for event, elem in ET.iterparse(handle, events=("end",)):
+                    if elem.tag != si_tag:
+                        continue
+                    data = "".join(elem.itertext()).encode("utf-8")
+                    spool.write(data)
+                    position += len(data)
+                    self._offsets.append(position)
+                    elem.clear()
+        self._handle = self._path.open("rb")
+
+    def __call__(self, index):
+        if self._offsets is None:
+            self._build()
+        if not 0 <= index < len(self._offsets) - 1:
+            return ""
+        start, end = self._offsets[index], self._offsets[index + 1]
+        self._handle.seek(start)
+        return self._handle.read(end - start).decode("utf-8")
+
+    def close(self):
+        if self._handle is not None:
+            self._handle.close()
+            self._handle = None
+        if self._path is not None:
+            self._path.unlink(missing_ok=True)
+            self._path = None
 
 
-def _shared_string_reader(zf):
-    """Return index -> string, loading the shared-string table only if the sheet uses one."""
-    table = []
-
-    def get(index):
-        if not table:
-            table.extend(_shared_strings(zf))
-        return table[index] if 0 <= index < len(table) else ""
-    return get
+def _shared_string_reader(zf, spool_dir=None):
+    """Return index -> string, spooling the shared-string table only if the sheet uses one."""
+    return _SharedStrings(zf, spool_dir)
 
 
 def _iter_sheet_rows(zf, path, shared):
@@ -257,74 +357,97 @@ def _iter_sheet_rows(zf, path, shared):
                 root.clear()  # drop finished rows so memory stays flat
 
 
-def read_results_sheet(zf, path, title=RESULTS_SHEET):
-    """Read a codon-optimisation ``Results`` tab. Returns (records, meta).
+class ResultsReader:
+    """Stream the records of a codon-optimisation ``Results`` tab.
 
     Only this tab is read; any other tab in the workbook (``Summary`` and friends) is
-    ignored, and nothing from it reaches the output. The full optimised sequence is used
-    so the shared flanks can be detected, names come from the ``Name`` column, and any
-    row that did not optimise successfully stops the run rather than being exported.
+    ignored, and nothing from it reaches the output. Nothing is accumulated: the records
+    are yielded one at a time so a multi-million-row table never has to fit in memory,
+    and the caller can walk it twice (once to find the flanks, once to write the output).
     """
-    _check_sheet_size(zf, path, title)
-    rows = _iter_sheet_rows(zf, path, _shared_string_reader(zf))
-    headers = None
-    for index, row in enumerate(rows):
-        candidate = {column: _norm_header(text) for column, text in row.items()}
-        if any(h in RESULTS_SEQ_HEADERS for h in candidate.values()):
-            headers = candidate
-            break
-        if index >= RESULTS_HEADER_SCAN_ROWS:
-            break
-    if headers is None:
-        raise ParseError("The 'Results' tab has no recognisable sequence column "
-                         "(expected a header such as 'Optimized Sequence').")
 
-    def column(options):
-        for option in options:
-            for letter, header in headers.items():
-                if header == option:
-                    return letter
-        return None
+    def __init__(self, zf, path, title=RESULTS_SHEET, spool_dir=None):
+        self.zf, self.path, self.title = zf, path, title
+        self.spool_dir = spool_dir
+        self.column = ""
+        self.declared_five, self.declared_three = set(), set()
 
-    seq_c = column(RESULTS_SEQ_HEADERS)
-    name_c = column(RESULTS_NAME_HEADERS)
-    status_c = column(RESULTS_STATUS_HEADERS)
-    reason_c = column(RESULTS_REASON_HEADERS)
-    five_c = column(RESULTS_FIVE_HEADERS)
-    three_c = column(RESULTS_THREE_HEADERS)
+    def _columns(self, headers):
+        def column(options):
+            for option in options:
+                for letter, header in headers.items():
+                    if header == option:
+                        return letter
+            return None
+        return (column(RESULTS_SEQ_HEADERS), column(RESULTS_NAME_HEADERS),
+                column(RESULTS_STATUS_HEADERS), column(RESULTS_REASON_HEADERS),
+                column(RESULTS_FIVE_HEADERS), column(RESULTS_THREE_HEADERS))
 
-    records, failures, fives, threes = [], [], set(), set()
-    for offset, row in enumerate(rows):
-        def cell(letter):
-            return row.get(letter, "") if letter else ""
-        seq, name = cell(seq_c), cell(name_c)
-        if not seq and not name:
-            continue
-        label = name or f"row {offset + 2}"
-        status = cell(status_c).upper()
-        if status and not status.startswith("SUCCESS"):
-            failures.append((label, cell(reason_c) or status))
-            continue
-        if not seq:
-            failures.append((label, "no sequence in the optimised sequence column"))
-            continue
-        if len(records) >= MAX_SEQUENCES:
-            raise ParseError(f"The '{title}' tab holds more than the form's limit of "
-                             f"{MAX_SEQUENCES:,} sequences. Split the pool into files of "
-                             f"{MAX_SEQUENCES:,} sequences or fewer and parse each one.")
-        records.append((name, clean_sequence(seq)))
-        if cell(five_c):
-            fives.add(clean_sequence(cell(five_c)))
-        if cell(three_c):
-            threes.add(clean_sequence(cell(three_c)))
-    if failures:
-        first, reason = failures[0]
-        raise ParseError(f"The 'Results' tab has {len(failures):,} row(s) that did not optimise "
-                         f"successfully (first: {first} - {reason}). Remove or fix them and "
-                         "resubmit; a partially failed set is never exported.")
-    meta = {"sheet": title, "column": headers.get(seq_c, ""),
-            "declared_five": sorted(fives), "declared_three": sorted(threes)}
-    return records, meta
+    def records(self):
+        """Yield ``(name, cleaned sequence)`` for every successful row, in sheet order."""
+        shared = _shared_string_reader(self.zf, self.spool_dir)
+        try:
+            rows = _iter_sheet_rows(self.zf, self.path, shared)
+            headers = None
+            for index, row in enumerate(rows):
+                candidate = {column: _norm_header(text) for column, text in row.items()}
+                if any(h in RESULTS_SEQ_HEADERS for h in candidate.values()):
+                    headers = candidate
+                    break
+                if index >= RESULTS_HEADER_SCAN_ROWS:
+                    break
+            if headers is None:
+                raise ParseError(f"The '{self.title}' tab has no recognisable sequence column "
+                                 "(expected a header such as 'Optimized Sequence').")
+            seq_c, name_c, status_c, reason_c, five_c, three_c = self._columns(headers)
+            self.column = headers.get(seq_c, "")
+            for offset, row in enumerate(rows):
+                def cell(letter):
+                    return row.get(letter, "") if letter else ""
+                seq, name = cell(seq_c), cell(name_c)
+                if not seq and not name:
+                    continue
+                label = name or f"row {offset + 2}"
+                status = cell(status_c).upper()
+                if status and not status.startswith("SUCCESS"):
+                    raise ParseError(f"'{label}' did not optimise successfully "
+                                     f"({cell(reason_c) or status}). Remove or fix the failed "
+                                     "rows and resubmit; a partially failed set is never exported.")
+                if not seq:
+                    raise ParseError(f"'{label}' has no sequence in the "
+                                     f"'{self.column or 'Optimized Sequence'}' column.")
+                if cell(five_c):
+                    self.declared_five.add(clean_sequence(cell(five_c)))
+                if cell(three_c):
+                    self.declared_three.add(clean_sequence(cell(three_c)))
+                yield name, clean_sequence(seq)
+        finally:
+            shared.close()
+
+    @property
+    def meta(self):
+        return {"sheet": self.title, "column": self.column,
+                "declared_five": sorted(self.declared_five),
+                "declared_three": sorted(self.declared_three)}
+
+
+def results_sheet_path(blob):
+    """Return the sheet path of a workbook's ``Results`` tab, or None."""
+    try:
+        with zipfile.ZipFile(_zip_source(blob)) as zf:
+            for title, path in _sheet_paths(zf).items():
+                if _norm_header(title) == _norm_header(RESULTS_SHEET):
+                    return title, path
+    except (zipfile.BadZipFile, KeyError):
+        pass
+    return None
+
+
+def read_results_sheet(zf, path, title=RESULTS_SHEET):
+    """Read a ``Results`` tab into (records, meta). Kept for small inputs and tests."""
+    reader = ResultsReader(zf, path, title)
+    records = list(reader.records())
+    return records, reader.meta
 
 
 def parse_excel_list_meta(blob):
@@ -334,13 +457,11 @@ def parse_excel_list_meta(blob):
     XML so a very large table never has to fit in memory. Otherwise the first tab holding
     DNA is used, as before.
     """
-    try:
+    found = results_sheet_path(blob)
+    if found:
+        title, path = found
         with zipfile.ZipFile(_zip_source(blob)) as zf:
-            for title, path in _sheet_paths(zf).items():
-                if _norm_header(title) == _norm_header(RESULTS_SHEET):
-                    return read_results_sheet(zf, path, title)
-    except (zipfile.BadZipFile, KeyError):
-        pass
+            return read_results_sheet(zf, path, title)
     import openpyxl
     import warnings
     with warnings.catch_warnings():
@@ -596,44 +717,48 @@ def _data_row_styles(sheet_xml, start_row=FIRST_SEQUENCE_ROW):
     return first, found.get(start_row + 1, first)
 
 
-def _build_sequence_sheet(template_xml, row_cells, start_row=FIRST_SEQUENCE_ROW):
-    """Regenerate the Sequence Input body instead of editing the template's ~700k blank rows.
+def _sequence_sheet_pieces(template_xml, rows, start_row=FIRST_SEQUENCE_ROW):
+    """Yield the Sequence Input sheet XML piece by piece, never holding it whole.
 
-    Header rows (r < start_row) are copied verbatim; every populated entry becomes one
-    freshly written ``<row>`` at its own row number, so cost scales with the number of
-    sequences rather than the size of the blank template. ``row_cells`` is an ordered
-    ``{row: {'A': name, 'B': sequence}}`` mapping.
+    Header rows (r < start_row) are copied verbatim; every entry becomes one freshly
+    written ``<row>``, so cost scales with the number of sequences rather than with the
+    template's ~700,000 blank rows. ``rows`` is an iterable of ``(row, name, sequence)``,
+    or the ordered ``{row: {'A': name, 'B': sequence}}`` mapping used by older callers.
     """
+    if hasattr(rows, "items"):
+        rows = ((row, cells.get("A"), cells.get("B", "")) for row, cells in sorted(rows.items()))
     open_tag = re.search(r"<sheetData[^>]*>", template_xml)
     if open_tag is None:  # empty <sheetData/>
         head, _, tail = template_xml.partition("<sheetData/>")
         prefix, suffix, header = head + "<sheetData>", "</sheetData>" + tail, ""
     else:
-        start, end = open_tag.end(), template_xml.index("</sheetData>")
-        prefix, suffix = template_xml[:start], template_xml[end:]
+        begin, finish = open_tag.end(), template_xml.index("</sheetData>")
+        prefix, suffix = template_xml[:begin], template_xml[finish:]
         header_parts = []
-        for m in _ROW_RE.finditer(template_xml, start, end):  # lazy: stops at first data row
+        for m in _ROW_RE.finditer(template_xml, begin, finish):  # lazy: stops at first data row
             if int(m.group(1)) < start_row:
                 header_parts.append(m.group(0))
             else:
                 break
         header = "".join(header_parts)
     first, rest = _data_row_styles(template_xml, start_row)
-    out = [prefix, header]
-    for row in sorted(row_cells):
-        cells = row_cells[row]
-        name = cells.get("A")
+    yield prefix
+    yield header
+    for row, name, sequence in rows:
         styles = first if row == start_row else rest  # the first data row has its own style
         astyle = f' s="{styles["A"]}"' if styles.get("A") else ""
         bstyle = f' s="{styles["B"]}"' if styles.get("B") else ""
         pieces = [f'<c r="A{row}"{astyle} t="inlineStr"><is><t>{_xml_text(name)}</t></is></c>'
                   if name else f'<c r="A{row}"{astyle}/>']
         pieces.append(f'<c r="B{row}"{bstyle} t="inlineStr"><is><t>'
-                      f'{_xml_text(cells.get("B", ""))}</t></is></c>')
+                      f'{_xml_text(sequence or "")}</t></is></c>')
         pieces.append(f'<c r="AF{row}"><f>IF(B{row}="","",LEN(B{row}))</f></c>')
-        out.append(f'<row r="{row}">{"".join(pieces)}</row>')
-    out.append(suffix)
-    return "".join(out)
+        yield f'<row r="{row}">{"".join(pieces)}</row>'
+    yield suffix
+
+
+def _build_sequence_sheet(template_xml, row_cells, start_row=FIRST_SEQUENCE_ROW):
+    return "".join(_sequence_sheet_pieces(template_xml, row_cells, start_row))
 
 
 def _drop_calc_chain(name, data, zf):
@@ -652,14 +777,19 @@ def _drop_calc_chain(name, data, zf):
     return data
 
 
-def write_mgf_form(base_blob, sequence_rows, upstream, downstream, set_format_dna=False, layout=None):
+def write_mgf_form(base_blob, sequence_rows, upstream, downstream, set_format_dna=False,
+                   layout=None, out_path=None):
+    """Fill one MGF form. Returns its bytes, or writes it to ``out_path`` and returns None.
+
+    ``sequence_rows`` may be an iterator: its rows are streamed straight into the output
+    workbook, so filling a 696,000-row form costs no more memory than filling a short one.
+    """
     if layout is None:
         layout = form_layout(base_blob)
     with zipfile.ZipFile(_zip_source(base_blob)) as zf:
         paths = _sheet_paths(zf)
+        sequence_path = paths[SEQUENCE_SHEET]
         replaced = {
-            paths[SEQUENCE_SHEET]: _build_sequence_sheet(
-                zf.read(paths[SEQUENCE_SHEET]).decode("utf-8"), sequence_rows).encode("utf-8"),
             "xl/workbook.xml": _force_recalc(zf.read("xl/workbook.xml").decode("utf-8")).encode("utf-8"),
         }
         order_updates = {layout["upstream"]: {"D": upstream}, layout["downstream"]: {"D": downstream}}
@@ -667,16 +797,23 @@ def write_mgf_form(base_blob, sequence_rows, upstream, downstream, set_format_dn
             order_updates[layout["format"]] = {"D": "DNA"}
         replaced[paths[ORDER_SHEET]] = _drop_cached_results(
             _rewrite_rows(zf.read(paths[ORDER_SHEET]).decode("utf-8"), order_updates)).encode("utf-8")
-        out = io.BytesIO()
-        with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as dst:
+        target = io.BytesIO() if out_path is None else str(out_path)
+        with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as dst:
             for info in zf.infolist():
+                if info.filename == sequence_path:
+                    template_xml = zf.read(sequence_path).decode("utf-8")
+                    with dst.open(zipfile.ZipInfo(info.filename, info.date_time), "w") as handle:
+                        for piece in _sequence_sheet_pieces(template_xml, sequence_rows):
+                            handle.write(piece.encode("utf-8"))
+                    del template_xml
+                    continue
                 data = replaced.get(info.filename)
                 if data is None:
                     data = _drop_calc_chain(info.filename, zf.read(info), zf)
                     if data is None:
                         continue  # calcChain.xml removed entirely
                 dst.writestr(info.filename, data, compress_type=zipfile.ZIP_DEFLATED)
-    return out.getvalue()
+    return None if out_path is not None else target.getvalue()
 
 
 # --------------------------------------------------------------------------- pipeline
@@ -685,111 +822,195 @@ def output_stem(filename):
     return Path(filename).stem + SUFFIX
 
 
-def parse_file(filename, blob, template_loader=None):
-    """Parse one upload. Returns a dict with result data, files and warnings."""
+def part_name(stem, index, total, extension):
+    """``<stem>.xlsx`` for a single form, ``<stem>_part1of6.xlsx`` when the pool is split."""
+    if total <= 1:
+        return stem + extension
+    width = len(str(total))
+    return f"{stem}_part{index:0{width}d}of{total}{extension}"
+
+
+def _rows_from_csv(path, start_row=FIRST_SEQUENCE_ROW):
+    """Stream ``(row, name, insert)`` back out of a part's CSV, for the form writer."""
+    with open(path, "r", encoding="utf-8-sig", newline="") as handle:
+        reader = csv.reader(handle)
+        next(reader, None)  # header
+        for offset, row in enumerate(reader):
+            yield start_row + offset, row[0], row[2]
+
+
+def parse_to_zip(filename, source, zip_path, template_loader=None, spool_dir=None, split_size=None):
+    """Parse one upload straight into the ZIP at ``zip_path``; return a result summary.
+
+    Nothing larger than one row is held in memory: the input is streamed twice (once to
+    find the shared flanks, once to write the output), each part's sequences are spooled
+    to a CSV on disk and streamed from there into its form, and every finished file is
+    added to the ZIP from disk. A pool larger than one form's capacity is split into as
+    many forms as it needs, numbered ``_part1of6`` and listed in a manifest.
+    """
+    import contextlib
+    import itertools
+    import math
+    import tempfile
+
+    split = split_size or SPLIT_SIZE
     ext = Path(filename).suffix.lower()
-    warnings_ = []
-    meta = {}
-    if ext in EXCEL_EXTENSIONS and is_mgf_form(blob):
-        mode = "MGF form"
-        rows, old_up, old_down, fmt, layout = read_mgf_form(blob)
-        if fmt.upper() == "AA":
-            raise ParseError("This form is set to AA variant sequences. The flank parser only "
-                             "handles DNA; set 'DNA or AA' to DNA and resubmit.")
-        if not rows:
-            raise ParseError("No sequences found in column B of the 'Sequence Input' tab.")
-        row_ids = list(rows)
-        names = [rows[r][0] for r in row_ids]
-        seqs = [rows[r][1] for r in row_ids]
-        base = blob
-        if layout != CURRENT_LAYOUT:
-            warnings_.append("This is an older MGF form layout (flanks in D{upstream}/D{downstream}); "
-                             "it was filled in place. New orders should use the Oct 2026 form."
-                             .format(**layout))
-    elif ext in EXCEL_EXTENSIONS or ext in TEXT_EXTENSIONS:
-        mode = "sequence list"
-        if ext in EXCEL_EXTENSIONS:
-            records, meta = parse_excel_list_meta(blob)
-            if _norm_header(meta.get("sheet", "")) == _norm_header(RESULTS_SHEET):
-                mode = "Results tab"
+    warnings_, meta = [], {}
+    layout, old_up, old_down = None, "", ""
+    set_format_dna = True
+    reader = None
+
+    with contextlib.ExitStack() as stack:
+        if ext in EXCEL_EXTENSIONS and is_mgf_form(source):
+            mode = "MGF form"
+            rows, old_up, old_down, fmt, layout = read_mgf_form(source)
+            if fmt.upper() == "AA":
+                raise ParseError("This form is set to AA variant sequences. The flank parser only "
+                                 "handles DNA; set 'DNA or AA' to DNA and resubmit.")
+            if not rows:
+                raise ParseError("No sequences found in column B of the 'Sequence Input' tab.")
+            held = [rows[row] for row in rows]
+            make_iter = lambda: iter(held)          # noqa: E731 - a tiny re-iterable source
+            base_loader = lambda: source            # noqa: E731
+            set_format_dna = False
+            if layout != CURRENT_LAYOUT:
+                warnings_.append("This is an older MGF form layout (flanks in "
+                                 "D{upstream}/D{downstream}); it was filled in place. New orders "
+                                 "should use the Oct 2026 form.".format(**layout))
+        elif ext in EXCEL_EXTENSIONS and results_sheet_path(source):
+            mode = "Results tab"
+            title, path = results_sheet_path(source)
+            zf = stack.enter_context(zipfile.ZipFile(_zip_source(source)))
+            reader = ResultsReader(zf, path, title, spool_dir)
+            make_iter = reader.records
+            base_loader = template_loader or DEFAULT_TEMPLATE.read_bytes
+        elif ext in EXCEL_EXTENSIONS or ext in TEXT_EXTENSIONS:
+            mode = "sequence list"
+            if ext in EXCEL_EXTENSIONS:
+                held, meta = parse_excel_list_meta(source)
+            else:
+                held = parse_text_list(_source_bytes(source).decode("utf-8-sig", errors="replace"))
+            if not held:
+                raise ParseError("No DNA sequences were found in this file.")
+            make_iter = lambda: iter(held)          # noqa: E731
+            base_loader = template_loader or DEFAULT_TEMPLATE.read_bytes
         else:
-            records = parse_text_list(_source_bytes(blob).decode("utf-8-sig", errors="replace"))
-        if not records:
-            raise ParseError("No DNA sequences were found in this file.")
-        names = [n for n, _ in records]
-        seqs = [s for _, s in records]
-        row_ids = list(range(FIRST_SEQUENCE_ROW, FIRST_SEQUENCE_ROW + len(seqs)))
-        del records  # a big pool is held once, not twice, while the output is built
-        old_up = old_down = ""
-        if template_loader is None:
-            template_loader = DEFAULT_TEMPLATE.read_bytes
-        base = template_loader()
-        layout = None
-    else:
-        raise ParseError("Unsupported file type. Use .xlsx, .csv, .tsv, .txt or FASTA.")
+            raise ParseError("Unsupported file type. Use .xlsx, .csv, .tsv, .txt or FASTA.")
 
-    if len(seqs) > MAX_SEQUENCES:
-        raise ParseError(f"{len(seqs):,} sequences exceeds the form limit of {MAX_SEQUENCES:,}.")
-    five, three, inserts = find_flanks(seqs)
-    del seqs  # the full sequences are no longer needed; the trimmed inserts replace them
-    if old_up or old_down:
-        warnings_.append("The form already had flanks; the detected shared sequence was added "
-                         "inside them so each full oligo is unchanged.")
-    upstream, downstream = old_up + five, three + old_down
-    for label, declared, flank, matches in (
-            ("5'", meta.get("declared_five") or [], upstream, str.startswith),
-            ("3'", meta.get("declared_three") or [], downstream, str.endswith)):
-        if len(declared) > 1:
-            warnings_.append(f"The 'Results' tab declares {len(declared)} different fixed {label} "
-                             "flanks; the detected shared flank is used.")
-        elif declared and not matches(flank, declared[0]):
-            warnings_.append(f"The fixed {label} flank declared in the 'Results' tab "
-                             f"({declared[0]}) is not shared by every optimised sequence; "
-                             f"the detected flank ({flank or 'none'}) is used instead.")
-    for label, flank in (("5'", upstream), ("3'", downstream)):
-        if len(flank) < MIN_FLANK_BP:
-            warnings_.append(f"{label} flank is {len(flank)} bp; the form requires {MIN_FLANK_BP}+ bp.")
-    if any(not set(s) <= STRICT_DNA for s in inserts + [upstream, downstream]):
-        warnings_.append("Some sequences contain non-ACGT characters; the form accepts ACGT only.")
-    lengths = [len(s) for s in inserts]
+        scan = scan_sequences(make_iter())
+        if reader is not None:
+            meta = reader.meta
+        five, three, count = scan["five"], scan["three"], scan["count"]
+        upstream, downstream = old_up + five, three + old_down
+        if old_up or old_down:
+            warnings_.append("The form already had flanks; the detected shared sequence was added "
+                             "inside them so each full oligo is unchanged.")
+        for label, declared, flank, matches in (
+                ("5'", meta.get("declared_five") or [], upstream, str.startswith),
+                ("3'", meta.get("declared_three") or [], downstream, str.endswith)):
+            if len(declared) > 1:
+                warnings_.append(f"The 'Results' tab declares {len(declared)} different fixed "
+                                 f"{label} flanks; the detected shared flank is used.")
+            elif declared and not matches(flank, declared[0]):
+                warnings_.append(f"The fixed {label} flank declared in the 'Results' tab "
+                                 f"({declared[0]}) is not shared by every optimised sequence; "
+                                 f"the detected flank ({flank or 'none'}) is used instead.")
+        for label, flank in (("5'", upstream), ("3'", downstream)):
+            if len(flank) < MIN_FLANK_BP:
+                warnings_.append(f"{label} flank is {len(flank)} bp; the form requires "
+                                 f"{MIN_FLANK_BP}+ bp.")
+        if scan["non_acgt"] or not set(upstream + downstream) <= STRICT_DNA:
+            warnings_.append("Some sequences contain non-ACGT characters; the form accepts "
+                             "ACGT only.")
 
-    updates = {}
-    for row, name, insert in zip(row_ids, names, inserts):
-        cells = {"B": insert}
-        if name:  # the sheet is rewritten wholesale, so names must be re-emitted for both modes
-            cells["A"] = name
-        updates[row] = cells
-    xlsx = write_mgf_form(base, updates, upstream, downstream, set_format_dna=(mode == "sequence list"),
-                          layout=layout)
-    del updates
+        total_parts = max(1, math.ceil(count / split))
+        if total_parts > 1:
+            warnings_.append(f"{count:,} sequences is more than one form holds ({split:,}), so the "
+                             f"pool was split into {total_parts} forms; order them together.")
+        base = base_loader()
+        width = len(str(count))
+        stem = output_stem(filename)
+        stream = make_iter()
+        number = 0
+        parts = []
+        spool = Path(spool_dir) if spool_dir else Path(zip_path).parent
+        with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as out:
+            for index in range(1, total_parts + 1):
+                csv_name = part_name(stem, index, total_parts, ".csv")
+                xlsx_name = part_name(stem, index, total_parts, ".xlsx")
+                csv_path = Path(tempfile.mkstemp(prefix="ofp_part_", suffix=".csv", dir=spool)[1])
+                xlsx_path = Path(tempfile.mkstemp(prefix="ofp_part_", suffix=".xlsx", dir=spool)[1])
+                try:
+                    written, first_name, last_name = 0, "", ""
+                    with csv_path.open("w", encoding="utf-8-sig", newline="") as handle:
+                        writer = csv.writer(handle, lineterminator="\r\n")
+                        writer.writerow(["Name", "5' Flank", "Sequence", "3' Flank"])
+                        for name, seq in itertools.islice(stream, split):
+                            number += 1
+                            label = name or f"seq_{number:0{width}d}"
+                            insert = seq[len(five):len(seq) - len(three)] if three else seq[len(five):]
+                            writer.writerow([label, upstream, insert, downstream])
+                            written += 1
+                            last_name = label
+                            first_name = first_name or label
+                    write_mgf_form(base, _rows_from_csv(csv_path), upstream, downstream,
+                                   set_format_dna=set_format_dna, layout=layout, out_path=xlsx_path)
+                    out.write(xlsx_path, arcname=xlsx_name)
+                    out.write(csv_path, arcname=csv_name)
+                finally:
+                    csv_path.unlink(missing_ok=True)
+                    xlsx_path.unlink(missing_ok=True)
+                parts.append({"part": index, "sequences": written, "xlsx": xlsx_name,
+                              "csv": csv_name, "first": first_name, "last": last_name})
+            if total_parts > 1:
+                manifest = io.StringIO()
+                writer = csv.writer(manifest, lineterminator="\r\n")
+                writer.writerow(["Part", "Form", "Sequence list", "Sequences",
+                                 "First name", "Last name", "5' Flank", "3' Flank"])
+                for entry in parts:
+                    writer.writerow([f"{entry['part']} of {total_parts}", entry["xlsx"], entry["csv"],
+                                     entry["sequences"], entry["first"], entry["last"],
+                                     upstream, downstream])
+                out.writestr(stem + "_manifest.csv", manifest.getvalue().encode("utf-8-sig"))
 
-    width = len(str(len(inserts)))
-    csv_buf = io.StringIO()
-    writer = csv.writer(csv_buf, lineterminator="\r\n")
-    writer.writerow(["Name", "5' Flank", "Sequence", "3' Flank"])
-    for i, (name, insert) in enumerate(zip(names, inserts), 1):
-        writer.writerow([name or f"seq_{i:0{width}d}", upstream, insert, downstream])
-
-    stem = output_stem(filename)
     return {
         "source": filename,
         "mode": mode,
-        "count": len(inserts),
+        "count": count,
         "five_prime": upstream,
         "three_prime": downstream,
-        "min_length": min(lengths),
-        "max_length": max(lengths),
+        "min_length": scan["min_length"],
+        "max_length": scan["max_length"],
         "warnings": warnings_,
-        "files": {stem + ".xlsx": xlsx, stem + ".csv": csv_buf.getvalue().encode("utf-8-sig")},
+        "parts": parts,
+        "zip_name": output_stem(filename) + ".zip",
+        "zip_path": str(zip_path),
     }
 
 
+def parse_file(filename, blob, template_loader=None, split_size=None):
+    """Parse one input and return the result with its output files read back as bytes.
+
+    This is the convenience API, for the command line and the tests: it materialises the
+    output. Colab uses :func:`parse_to_zip`, which never does.
+    """
+    import tempfile
+    with tempfile.TemporaryDirectory() as folder:
+        zip_path = Path(folder) / "out.zip"
+        result = parse_to_zip(filename, blob, zip_path, template_loader,
+                              spool_dir=folder, split_size=split_size)
+        with zipfile.ZipFile(zip_path) as zf:
+            result["files"] = {name: zf.read(name) for name in zf.namelist()}
+    return result
+
+
 def bundle(result):
+    """(zip name, zip bytes) for a result from :func:`parse_file`."""
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zf:
         for name, data in result["files"].items():
             zf.writestr(name, data)
-    return output_stem(result["source"]) + ".zip", out.getvalue()
+    return result["zip_name"], out.getvalue()
 
 
 def summary(result):
@@ -799,28 +1020,31 @@ def summary(result):
         f"  3' flank ({len(result['three_prime'])} bp): {result['three_prime']}",
         f"  trimmed lengths: {result['min_length']}-{result['max_length']} bp",
     ]
+    if len(result["parts"]) > 1:
+        lines.append(f"  split into {len(result['parts'])} forms: "
+                     + ", ".join(f"{p['xlsx']} ({p['sequences']:,})" for p in result["parts"]))
     lines += ["  WARNING: " + w for w in result["warnings"]]
     return "\n".join(lines)
 
 
 class Upload:
-    """Assemble a file streamed from the Colab front-end and hold its parsed result.
+    """Assemble a file streamed from the Colab front-end and park its parsed ZIP on disk.
 
-    Colab's output frame is memory-limited: holding a whole 400k-row workbook (~40 MB of
-    base64) or its ZIP there crashes the frame. So the page reads the file in small raw
+    Colab's output frame is memory-limited, so the page reads the file in small raw
     slices, each base64-encoded on its own. Each slice is appended to a spool file on the
-    kernel's disk rather than to a buffer in RAM, and the workbook is then opened from
-    that file, so a very large upload never sits in memory twice. The result stays on the
-    kernel, where the notebook writes it out and hands it to the browser with Colab's own
-    downloader, so the big bytes never pass back through the frame. Keyed by upload id;
-    the front-end sends one file at a time, so slices arrive in order.
+    kernel's disk rather than to a buffer in RAM, the workbook is parsed from that file
+    straight into a ZIP in ``output_dir``, and the browser is handed the finished ZIP by
+    Colab's own downloader. Neither the upload nor the output ever exists as bytes in the
+    kernel or in the frame, so a 400 MB workbook costs no more memory than a small one.
+    Keyed by upload id; the front-end sends one file at a time, so slices arrive in order.
     """
 
-    def __init__(self, template_loader=None, spool_dir=None):
+    def __init__(self, template_loader=None, spool_dir=None, output_dir=None):
         self._parts = {}      # upload_id -> [path, open handle, bytes written]
-        self._results = {}    # upload_id -> (zip_name, zip_bytes)
+        self._results = {}    # upload_id -> (zip_name, zip_path)
         self._template_loader = template_loader
         self._spool_dir = spool_dir
+        self._output_dir = output_dir
 
     def _spool(self, upload_id, name):
         part = self._parts.get(upload_id)
@@ -852,18 +1076,24 @@ class Upload:
         path, handle, size = part
         handle.flush()
         handle.close()
+        zip_name = output_stem(name) + ".zip"
+        folder = Path(self._output_dir) if self._output_dir else path.parent
+        zip_path = folder / zip_name
         try:
-            result = parse_file(name, path, self._template_loader)
+            result = parse_to_zip(name, path, zip_path, self._template_loader,
+                                  spool_dir=str(path.parent))
         finally:
             self._parts.pop(upload_id, None)
             path.unlink(missing_ok=True)
-        zip_name, data = bundle(result)
-        self._results[upload_id] = (zip_name, data)
-        return {"ready": True, "name": zip_name, "bytes": len(data),
-                "message": summary(result) + "\nZIP: " + ", ".join(result["files"])}
+        self._results[upload_id] = (zip_name, str(zip_path))
+        return {"ready": True, "name": zip_name, "path": str(zip_path),
+                "bytes": zip_path.stat().st_size, "parts": len(result["parts"]),
+                "message": summary(result) + "\nZIP: "
+                           + ", ".join(sorted(f["xlsx"] for f in result["parts"])
+                                       + sorted(f["csv"] for f in result["parts"]))}
 
     def pop_result(self, upload_id):
-        """Return (zip_name, zip_bytes) for the just-parsed upload and release it."""
+        """Return (zip name, path to the ZIP on disk) for the parsed upload, and release it."""
         return self._results.pop(upload_id)
 
     def receive_json(self, upload_id, name, index, total, chunk, is_last):
@@ -875,8 +1105,8 @@ class Upload:
             return {"error": str(exc)}
         except MemoryError:
             self._discard(upload_id)
-            return {"error": "This file is too large for the Colab runtime's memory. Split the "
-                             "pool into smaller files, or run the parser on a high-RAM runtime."}
+            return {"error": "This file is too large for the Colab runtime's memory. Please "
+                             "report it: parsing is meant to stream, whatever the file's size."}
         except Exception as exc:  # surface unexpected problems instead of a silent hang
             self._discard(upload_id)
             return {"error": type(exc).__name__ + ": " + str(exc)}
@@ -888,20 +1118,23 @@ def main(argv=None):
     ap.add_argument("inputs", nargs="+")
     ap.add_argument("-o", "--out", default=".")
     ap.add_argument("--template", default=str(DEFAULT_TEMPLATE))
+    ap.add_argument("--split", type=int, default=SPLIT_SIZE,
+                    help=f"sequences per output form (default {SPLIT_SIZE:,})")
     args = ap.parse_args(argv)
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     status = 0
     for path in map(Path, args.inputs):
+        zip_path = out / (output_stem(path.name) + ".zip")
         try:
-            result = parse_file(path.name, path.read_bytes(), Path(args.template).read_bytes)
+            result = parse_to_zip(path.name, path, zip_path, Path(args.template).read_bytes,
+                                  spool_dir=str(out), split_size=args.split)
         except ParseError as exc:
             print(f"{path.name}: FAILED - {exc}")
             status = 1
             continue
-        for name, data in result["files"].items():
-            (out / name).write_bytes(data)
         print(summary(result))
+        print(f"  -> {zip_path}")
     return status
 
 

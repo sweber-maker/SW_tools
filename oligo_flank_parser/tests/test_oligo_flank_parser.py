@@ -252,15 +252,43 @@ class FlankTests(unittest.TestCase):
         self.check(ofp.parse_file("excel_saved.xlsx", self.shared_string_results_workbook()),
                    self.names)
 
-    def test_results_tab_over_the_form_limit_is_rejected_before_reading(self):
-        blob = self.results_workbook()
-        original = ofp.MAX_SEQUENCES
-        ofp.MAX_SEQUENCES = 3
-        try:
-            with self.assertRaisesRegex(ofp.ParseError, "more than the form's limit"):
-                ofp.parse_file("too_big.xlsx", blob)
-        finally:
-            ofp.MAX_SEQUENCES = original
+    def test_pool_larger_than_one_form_is_split(self):
+        """A pool past one form's capacity becomes numbered parts plus a manifest."""
+        result = ofp.parse_file("big_pool.xlsx", self.results_workbook(), split_size=5)
+        stem = "big_pool_parsed_v" + ofp.VERSION
+        self.assertEqual([p["sequences"] for p in result["parts"]], [5, 5, 2])
+        self.assertEqual(sorted(result["files"]), sorted(
+            [f"{stem}_part{i}of3{ext}" for i in (1, 2, 3) for ext in (".xlsx", ".csv")]
+            + [stem + "_manifest.csv"]))
+        self.assertTrue(any("split into 3 forms" in w for w in result["warnings"]))
+
+        # Every sequence appears once, in order, across the parts, trimmed as usual.
+        seen = []
+        for part in result["parts"]:
+            rows = list(csv.reader(io.StringIO(result["files"][part["csv"]].decode("utf-8-sig"))))
+            self.assertEqual(rows[0], ["Name", "5' Flank", "Sequence", "3' Flank"])
+            self.assertEqual(len(rows) - 1, part["sequences"])
+            self.assertTrue(all(r[1] == UP and r[3] == DOWN for r in rows[1:]))
+            seen += [r[2] for r in rows[1:]]
+            wb = load(result["files"][part["xlsx"]])
+            sheet = wb[ofp.SEQUENCE_SHEET]
+            form_rows = list(sheet.iter_rows(min_row=3, max_row=2 + part["sequences"],
+                                             max_col=2, values_only=True))
+            self.assertEqual([r[1] for r in form_rows], [r[2] for r in rows[1:]])
+            self.assertEqual(wb[ofp.ORDER_SHEET]["D15"].value, UP)
+            wb.close()
+        self.assertEqual(seen, self.inserts)
+
+        manifest = list(csv.reader(io.StringIO(
+            result["files"][stem + "_manifest.csv"].decode("utf-8-sig"))))
+        self.assertEqual(manifest[0][0], "Part")
+        self.assertEqual([row[0] for row in manifest[1:]], ["1 of 3", "2 of 3", "3 of 3"])
+
+    def test_single_part_keeps_the_plain_file_names(self):
+        result = ofp.parse_file("codon_opt.xlsx", self.results_workbook())
+        stem = "codon_opt_parsed_v" + ofp.VERSION
+        self.assertEqual(sorted(result["files"]), [stem + ".csv", stem + ".xlsx"])
+        self.assertEqual(len(result["parts"]), 1)
 
     def test_parse_file_accepts_a_path(self):
         """Uploads are spooled to disk, so the workbook is opened from a path, not from RAM."""
@@ -335,11 +363,12 @@ class FlankTests(unittest.TestCase):
                 self.assertEqual(result["ack"], i)
         self.assertTrue(result["ready"])
         self.assertTrue(result["name"].endswith("_parsed_v" + ofp.VERSION + ".zip"))
-        zip_name, data = uploader.pop_result("up1")
+        zip_name, zip_path = uploader.pop_result("up1")   # the ZIP stays on disk, never in RAM
         self.assertEqual(zip_name, result["name"])
-        with zipfile.ZipFile(io.BytesIO(data)) as zf:
+        with zipfile.ZipFile(zip_path) as zf:
             self.assertEqual(sorted(zf.namelist()),
                              sorted(["Customer_MGF_parsed_v" + ofp.VERSION + ext for ext in (".xlsx", ".csv")]))
+        Path(zip_path).unlink()
         self.assertFalse(uploader._parts)      # input buffers released
         self.assertFalse(uploader._results)    # result released on pop
 
@@ -348,8 +377,8 @@ class FlankTests(unittest.TestCase):
         import base64
         import tempfile
         blob = self.results_workbook()
-        with tempfile.TemporaryDirectory() as folder:
-            uploader = ofp.Upload(lambda: TEMPLATE, spool_dir=folder)
+        with tempfile.TemporaryDirectory() as folder, tempfile.TemporaryDirectory() as outbox:
+            uploader = ofp.Upload(lambda: TEMPLATE, spool_dir=folder, output_dir=outbox)
             raw_chunks = [blob[i:i + 4000] for i in range(0, len(blob), 4000)]
             self.assertGreater(len(raw_chunks), 1)
             for i, raw in enumerate(raw_chunks):
@@ -360,8 +389,10 @@ class FlankTests(unittest.TestCase):
                 if not is_last:  # the bytes live on disk, not in the kernel's memory
                     self.assertTrue(list(Path(folder).iterdir()))
             self.assertTrue(result["ready"])
-            uploader.pop_result("spool")
-            self.assertEqual(list(Path(folder).iterdir()), [])
+            zip_name, zip_path = uploader.pop_result("spool")
+            self.assertEqual(Path(zip_path), Path(outbox) / zip_name)
+            self.assertTrue(Path(zip_path).exists())
+            self.assertEqual(list(Path(folder).iterdir()), [])   # spool files all cleaned up
 
     def test_chunked_upload_cleans_up_after_an_error(self):
         import base64

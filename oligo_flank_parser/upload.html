@@ -19,7 +19,7 @@
  const allowed=new RegExp('(' + '__ACCEPT__'.split(',').map(e=>e.replace('.','\\.')).join('|') + ')$','i');
  // Raw bytes per slice. The file is read one small slice at a time so the memory-limited
  // Colab output frame never holds the whole upload; each slice is base64-encoded on its own.
- const SLICE=1500000;
+ const SLICE=3000000;
  let busy=false;
  const readSlice=blob=>new Promise((resolve,reject)=>{
    const reader=new FileReader();
@@ -43,8 +43,8 @@
    for(let i=0;i<total;i++){
      const isLast=i===total-1;
      const chunk=await readSlice(file.slice(i*SLICE,(i+1)*SLICE));
-     status.textContent=isLast?'Uploaded. Parsing on the server (large forms take ~30–60s)…'
-                               :('Uploading '+Math.round(((i+1)/total)*100)+'%…');
+     status.textContent=isLast?'Uploaded. Parsing on the server (a large pool takes a few minutes)…'
+                               :('Uploading '+Math.round(((i+1)/total)*100)+'% ('+(i+1)+' of '+total+' chunks)…');
      const r=await invoke('__CALLBACK_UPLOAD__',[uploadId,file.name,i,total,chunk,isLast]);
      if(r&&r.error) throw new Error(r.error);
      if(isLast) meta=r;

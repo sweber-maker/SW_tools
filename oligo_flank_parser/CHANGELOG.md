@@ -1,5 +1,13 @@
 # Oligo flank parser changelog
 
+## 1.08 — 2026-12-24
+- **Large pools are now split instead of refused.** A pool past one form's capacity (696,000 sequences) is written as numbered forms — `<name>_parsed_v1.08_part1of6.xlsx` and its CSV, in sheet order — plus a manifest CSV listing each part, its sequence count, first and last name, and the flanks. This is what the parser was for; 1.07 rejected these files instead.
+- **Nothing is held in memory any more.** The input is streamed twice (once to find the shared flanks, once to write the output) and only the running flanks are kept; a shared-string table is spooled to disk and read back by offset (8 bytes per string in RAM); each part's sequences are spooled to its CSV and streamed from there into its form; finished files are added to the ZIP from disk; and the ZIP is handed to Colab by path instead of as bytes. A 400 MB workbook now costs about as much memory as a small one.
+- Upload slices raised from 1.5 MB to 3 MB, halving the round trips on a very large file, and the progress line shows chunk counts.
+- `parse_to_zip()` is the new streaming entry point; `parse_file()` keeps the old bytes-in-memory behaviour for the command line and the tests. `Upload.pop_result()` now returns the ZIP's path, not its bytes.
+- Measured on a 1,500,000-sequence, 216 MB workbook through the full chunked-upload path: 4 minutes 13 seconds, **0.36 GB peak memory**, split into forms of 696,000 / 696,000 / 108,000 sequences, with every part's form matching its CSV row for row.
+- Output rows are written contiguously from row 3, and unnamed sequences get their `seq_000001` name in the form as well as in the CSV, so parts stay traceable.
+
 ## 1.07 — 2026-12-24
 - Fixed large codon-optimisation workbooks killing the Colab runtime ("Runtime died", or a `Cannot read properties of undefined` error in the page, which was the same crash seen from the browser side).
 - A `Results` tab is now read straight from the sheet XML as a stream, with the shared-string table loaded only if the workbook uses one; openpyxl is no longer used for it. A 400,000-row results workbook parses end to end in ~1 minute at ~1.2 GB of RAM (was ~1.4 GB and twice as slow, with openpyxl's row objects on top).

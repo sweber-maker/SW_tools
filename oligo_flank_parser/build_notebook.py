@@ -54,19 +54,18 @@ def _template():
     return _template_cache[0]
 
 
-_uploader = ofp.Upload(_template)
+# Uploads are spooled to /content and parsed straight into a ZIP there: neither the
+# upload nor the output is ever held in the kernel's memory or passed through the frame.
+_uploader = ofp.Upload(_template, spool_dir="/content", output_dir="/content")
 
 
 def _on_upload(*args):
     out = _uploader.receive_json(*args)
-    if out.get("ready"):  # last chunk parsed: write the ZIP and let Colab serve it
+    if out.get("ready"):  # last chunk parsed: hand Colab the ZIP that is already on disk
         try:
-            zip_name, data = _uploader.pop_result(args[0])
-            path = "/content/" + zip_name
-            with open(path, "wb") as handle:
-                handle.write(data)
+            zip_name, zip_path = _uploader.pop_result(args[0])
             from google.colab import files as _colab_files
-            _colab_files.download(path)
+            _colab_files.download(zip_path)
         except Exception as exc:
             out = {{"error": "Parsed OK, but the automatic download failed (" + str(exc)
                     + "). The ZIP is in the Colab Files panel under /content."}}
@@ -95,7 +94,8 @@ display(HTML(UPLOAD_HTML.replace("__HOST_ID__", _host).replace("__CALLBACK_UPLOA
                         "workbook with a `Results` tab (only that tab is read), or a plain "
                         "sequence list (.csv, .xlsx, FASTA, .txt). Each file downloads as a ZIP "
                         "with the parsed MGF form and a Name / 5' Flank / Sequence / 3' Flank "
-                        "CSV.\n"]},
+                        "CSV. A pool larger than one form holds (696,000 sequences) is split "
+                        "into numbered forms with a manifest.\n"]},
             {"id": "parser", "cell_type": "code", "execution_count": None, "outputs": [],
              "metadata": {"id": "parser", "cellView": "form", "tags": ["hide-input"]},
              "source": code.splitlines(keepends=True)},

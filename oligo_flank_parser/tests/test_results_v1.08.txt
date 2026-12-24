@@ -18,10 +18,11 @@ test_older_mar_2026_form_filled_in_place (test_oligo_flank_parser.FlankTests.tes
 test_page_explains_a_dead_runtime (test_oligo_flank_parser.FlankTests.test_page_explains_a_dead_runtime) ... ok
 test_parse_file_accepts_a_path (test_oligo_flank_parser.FlankTests.test_parse_file_accepts_a_path)
 Uploads are spooled to disk, so the workbook is opened from a path, not from RAM. ... ok
+test_pool_larger_than_one_form_is_split (test_oligo_flank_parser.FlankTests.test_pool_larger_than_one_form_is_split)
+A pool past one form's capacity becomes numbered parts plus a manifest. ... ok
 test_rejects_aa_form (test_oligo_flank_parser.FlankTests.test_rejects_aa_form) ... ok
 test_rejects_single_and_non_dna (test_oligo_flank_parser.FlankTests.test_rejects_single_and_non_dna) ... ok
 test_results_tab_is_parsed_and_other_tabs_ignored (test_oligo_flank_parser.FlankTests.test_results_tab_is_parsed_and_other_tabs_ignored) ... ok
-test_results_tab_over_the_form_limit_is_rejected_before_reading (test_oligo_flank_parser.FlankTests.test_results_tab_over_the_form_limit_is_rejected_before_reading) ... ok
 test_results_tab_rejects_failed_rows (test_oligo_flank_parser.FlankTests.test_results_tab_rejects_failed_rows) ... ok
 test_results_tab_warns_on_mismatched_declared_flank (test_oligo_flank_parser.FlankTests.test_results_tab_warns_on_mismatched_declared_flank) ... ok
 test_results_tab_with_shared_strings (test_oligo_flank_parser.FlankTests.test_results_tab_with_shared_strings)
@@ -29,12 +30,13 @@ Excel-saved workbooks keep their text in a shared-string table, not in the cells
 test_results_tab_without_other_tabs (test_oligo_flank_parser.FlankTests.test_results_tab_without_other_tabs) ... ok
 test_sequence_styles_follow_template (test_oligo_flank_parser.FlankTests.test_sequence_styles_follow_template) ... ok
 test_short_flank_warning (test_oligo_flank_parser.FlankTests.test_short_flank_warning) ... ok
+test_single_part_keeps_the_plain_file_names (test_oligo_flank_parser.FlankTests.test_single_part_keeps_the_plain_file_names) ... ok
 test_tsv_sequence_only (test_oligo_flank_parser.FlankTests.test_tsv_sequence_only) ... ok
 test_txt_plain (test_oligo_flank_parser.FlankTests.test_txt_plain) ... ok
 test_xlsx_plain_list (test_oligo_flank_parser.FlankTests.test_xlsx_plain_list) ... ok
 test_private_fixtures (test_oligo_flank_parser.PrivateFixtureTests.test_private_fixtures) ... skipped 'OFP_PRIVATE_FIXTURES not set; private fixtures NOT tested'
 
 ----------------------------------------------------------------------
-Ran 32 tests in 6.585s
+Ran 33 tests in 6.914s
 
 OK (skipped=1)

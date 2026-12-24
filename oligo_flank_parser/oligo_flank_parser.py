@@ -26,7 +26,7 @@ import re
 import zipfile
 from pathlib import Path
 
-VERSION = "1.06"
+VERSION = "1.07"
 SUFFIX = "_parsed_v" + VERSION
 ORDER_SHEET = "Order design and details"
 SEQUENCE_SHEET = "Sequence Input"
@@ -54,6 +54,20 @@ NS_MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
 _CELL_RE = re.compile(r'<c r="([A-Z]+)(\d+)"([^>]*?)(?:/>|>(.*?)</c>)', re.S)
 _ROW_RE = re.compile(r'<row r="(\d+)"([^>]*)>(.*?)</row>', re.S)
 _T_RE = re.compile(r"<t(?:\s[^>]*)?>(.*?)</t>", re.S)
+_DIMENSION_RE = re.compile(rb'<dimension ref="[A-Z]+\d+(?::[A-Z]+(\d+))?"')
+
+
+def _zip_source(blob):
+    """A source zipfile/openpyxl can open: a path on disk, or bytes already in memory.
+
+    Uploads are spooled to a file, so a very large workbook is opened from disk and its
+    bytes never sit in the kernel twice.
+    """
+    return str(blob) if isinstance(blob, (str, Path)) else io.BytesIO(blob)
+
+
+def _source_bytes(blob):
+    return Path(blob).read_bytes() if isinstance(blob, (str, Path)) else blob
 
 
 class ParseError(ValueError):
@@ -164,7 +178,86 @@ RESULTS_THREE_HEADERS = ("fixed 3' dna flank", "fixed 3' flank")
 RESULTS_HEADER_SCAN_ROWS = 20
 
 
-def read_results_sheet(ws):
+def _sheet_last_row(zf, path):
+    """Last row number from a sheet's ``<dimension>``, or None when it declares none."""
+    with zf.open(path) as handle:
+        head = handle.read(4096)
+    match = _DIMENSION_RE.search(head)
+    return int(match.group(1)) if match else None
+
+
+def _count_sheet_rows(zf, path):
+    """Count ``<row`` tags without decoding the sheet into memory."""
+    rows, carry = 0, b""
+    with zf.open(path) as handle:
+        for block in iter(lambda: handle.read(1 << 20), b""):
+            chunk = carry + block
+            rows += chunk.count(b"<row ") + chunk.count(b"<row>")
+            carry = chunk[-4:]  # shorter than the tag, so no match is counted twice
+    return rows
+
+
+def _check_sheet_size(zf, path, label):
+    """Reject an oversized sheet before any of it is read into memory."""
+    last = _sheet_last_row(zf, path)
+    if last is None:
+        last = _count_sheet_rows(zf, path)
+    if last - 1 > MAX_SEQUENCES:
+        raise ParseError(f"The '{label}' tab holds about {last - 1:,} sequences, more than the "
+                         f"form's limit of {MAX_SEQUENCES:,}. Split the pool into files of "
+                         f"{MAX_SEQUENCES:,} sequences or fewer and parse each one.")
+
+
+def _shared_string_reader(zf):
+    """Return index -> string, loading the shared-string table only if the sheet uses one."""
+    table = []
+
+    def get(index):
+        if not table:
+            table.extend(_shared_strings(zf))
+        return table[index] if 0 <= index < len(table) else ""
+    return get
+
+
+def _iter_sheet_rows(zf, path, shared):
+    """Yield one ``{column letter: text}`` dict per row, streaming and releasing as it goes.
+
+    openpyxl is not used here: on a multi-hundred-thousand-row results table its row
+    objects and whole-table shared strings are what exhausted the Colab kernel's memory.
+    """
+    import xml.etree.ElementTree as ET
+    row_tag, c_tag, v_tag, is_tag = (f"{{{NS_MAIN}}}{name}" for name in ("row", "c", "v", "is"))
+    with zf.open(path) as handle:
+        root = None
+        for event, elem in ET.iterparse(handle, events=("start", "end")):
+            if event == "start":
+                if root is None:
+                    root = elem
+                continue
+            if elem.tag != row_tag:
+                continue
+            values = {}
+            for cell in elem:
+                if cell.tag != c_tag:
+                    continue
+                column = (cell.get("r") or "").rstrip("0123456789")
+                kind = cell.get("t")
+                if kind == "inlineStr":
+                    block = cell.find(is_tag)
+                    text = "".join(block.itertext()) if block is not None else ""
+                else:
+                    node = cell.find(v_tag)
+                    text = node.text or "" if node is not None else ""
+                    if kind == "s" and text:
+                        text = shared(int(text))
+                values[column] = text.strip()
+            yield values
+            elem.clear()
+            if root is not None:
+                root.clear()  # drop finished rows so memory stays flat
+
+
+def read_results_sheet(zf, path, title=RESULTS_SHEET):
     """Read a codon-optimisation ``Results`` tab. Returns (records, meta).
 
     Only this tab is read; any other tab in the workbook (``Summary`` and friends) is
@@ -172,11 +265,12 @@ def read_results_sheet(ws):
     so the shared flanks can be detected, names come from the ``Name`` column, and any
     row that did not optimise successfully stops the run rather than being exported.
     """
-    rows = ws.iter_rows(values_only=True)
+    _check_sheet_size(zf, path, title)
+    rows = _iter_sheet_rows(zf, path, _shared_string_reader(zf))
     headers = None
     for index, row in enumerate(rows):
-        candidate = [_norm_header(v) for v in row]
-        if any(h in RESULTS_SEQ_HEADERS for h in candidate):
+        candidate = {column: _norm_header(text) for column, text in row.items()}
+        if any(h in RESULTS_SEQ_HEADERS for h in candidate.values()):
             headers = candidate
             break
         if index >= RESULTS_HEADER_SCAN_ROWS:
@@ -187,45 +281,48 @@ def read_results_sheet(ws):
 
     def column(options):
         for option in options:
-            if option in headers:
-                return headers.index(option)
+            for letter, header in headers.items():
+                if header == option:
+                    return letter
         return None
 
-    seq_i = column(RESULTS_SEQ_HEADERS)
-    name_i = column(RESULTS_NAME_HEADERS)
-    status_i = column(RESULTS_STATUS_HEADERS)
-    reason_i = column(RESULTS_REASON_HEADERS)
-    five_i = column(RESULTS_FIVE_HEADERS)
-    three_i = column(RESULTS_THREE_HEADERS)
+    seq_c = column(RESULTS_SEQ_HEADERS)
+    name_c = column(RESULTS_NAME_HEADERS)
+    status_c = column(RESULTS_STATUS_HEADERS)
+    reason_c = column(RESULTS_REASON_HEADERS)
+    five_c = column(RESULTS_FIVE_HEADERS)
+    three_c = column(RESULTS_THREE_HEADERS)
 
     records, failures, fives, threes = [], [], set(), set()
     for offset, row in enumerate(rows):
-        def cell(i):
-            if i is None or i >= len(row) or row[i] is None:
-                return ""
-            return str(row[i]).strip()
-        seq, name = cell(seq_i), cell(name_i)
+        def cell(letter):
+            return row.get(letter, "") if letter else ""
+        seq, name = cell(seq_c), cell(name_c)
         if not seq and not name:
             continue
         label = name or f"row {offset + 2}"
-        status = cell(status_i).upper()
+        status = cell(status_c).upper()
         if status and not status.startswith("SUCCESS"):
-            failures.append((label, cell(reason_i) or status))
+            failures.append((label, cell(reason_c) or status))
             continue
         if not seq:
             failures.append((label, "no sequence in the optimised sequence column"))
             continue
+        if len(records) >= MAX_SEQUENCES:
+            raise ParseError(f"The '{title}' tab holds more than the form's limit of "
+                             f"{MAX_SEQUENCES:,} sequences. Split the pool into files of "
+                             f"{MAX_SEQUENCES:,} sequences or fewer and parse each one.")
         records.append((name, clean_sequence(seq)))
-        if cell(five_i):
-            fives.add(clean_sequence(cell(five_i)))
-        if cell(three_i):
-            threes.add(clean_sequence(cell(three_i)))
+        if cell(five_c):
+            fives.add(clean_sequence(cell(five_c)))
+        if cell(three_c):
+            threes.add(clean_sequence(cell(three_c)))
     if failures:
         first, reason = failures[0]
         raise ParseError(f"The 'Results' tab has {len(failures):,} row(s) that did not optimise "
                          f"successfully (first: {first} - {reason}). Remove or fix them and "
                          "resubmit; a partially failed set is never exported.")
-    meta = {"sheet": ws.title, "column": headers[seq_i],
+    meta = {"sheet": title, "column": headers.get(seq_c, ""),
             "declared_five": sorted(fives), "declared_three": sorted(threes)}
     return records, meta
 
@@ -233,18 +330,23 @@ def read_results_sheet(ws):
 def parse_excel_list_meta(blob):
     """Return (records, meta) for a non-MGF workbook.
 
-    A tab named ``Results`` wins outright: only that tab is read. Otherwise the first tab
-    holding DNA is used, as before.
+    A tab named ``Results`` wins outright: only that tab is read, straight from the sheet
+    XML so a very large table never has to fit in memory. Otherwise the first tab holding
+    DNA is used, as before.
     """
+    try:
+        with zipfile.ZipFile(_zip_source(blob)) as zf:
+            for title, path in _sheet_paths(zf).items():
+                if _norm_header(title) == _norm_header(RESULTS_SHEET):
+                    return read_results_sheet(zf, path, title)
+    except (zipfile.BadZipFile, KeyError):
+        pass
     import openpyxl
     import warnings
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        wb = openpyxl.load_workbook(io.BytesIO(blob), read_only=True, data_only=True)
+        wb = openpyxl.load_workbook(_zip_source(blob), read_only=True, data_only=True)
     try:
-        for ws in wb.worksheets:
-            if _norm_header(ws.title) == _norm_header(RESULTS_SHEET):
-                return read_results_sheet(ws)
         for ws in wb.worksheets:
             records = [r for r in (_row_to_record(row) for row in ws.iter_rows(values_only=True)) if r]
             if records:
@@ -278,12 +380,20 @@ def _sheet_paths(zf):
 
 
 def _shared_strings(zf):
+    """The workbook's shared strings, parsed as a stream so the XML is never held whole."""
+    import xml.etree.ElementTree as ET
     try:
-        xml = zf.read("xl/sharedStrings.xml").decode("utf-8")
+        info = zf.getinfo("xl/sharedStrings.xml")
     except KeyError:
         return []
-    return [html.unescape("".join(_T_RE.findall(si)))
-            for si in re.findall(r"<si>(.*?)</si>", xml, re.S)]
+    si_tag = f"{{{NS_MAIN}}}si"
+    out = []
+    with zf.open(info) as handle:
+        for event, elem in ET.iterparse(handle, events=("end",)):
+            if elem.tag == si_tag:
+                out.append("".join(elem.itertext()))
+                elem.clear()
+    return out
 
 
 def _cell_value(attrs, body, shared):
@@ -303,7 +413,7 @@ def _cell_value(attrs, body, shared):
 
 def is_mgf_form(blob):
     try:
-        with zipfile.ZipFile(io.BytesIO(blob)) as zf:
+        with zipfile.ZipFile(_zip_source(blob)) as zf:
             names = _sheet_paths(zf)
     except (zipfile.BadZipFile, KeyError):
         return False
@@ -332,7 +442,7 @@ def form_layout(blob):
     import openpyxl
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        wb = openpyxl.load_workbook(io.BytesIO(blob), read_only=True, data_only=True)
+        wb = openpyxl.load_workbook(_zip_source(blob), read_only=True, data_only=True)
     try:
         return _layout_from_rows(
             (i, r[0]) for i, r in enumerate(wb[ORDER_SHEET].iter_rows(
@@ -351,7 +461,7 @@ def read_mgf_form(blob):
     import openpyxl
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        wb = openpyxl.load_workbook(io.BytesIO(blob), read_only=True, data_only=True)
+        wb = openpyxl.load_workbook(_zip_source(blob), read_only=True, data_only=True)
     try:
         order_rows = list(wb[ORDER_SHEET].iter_rows(min_row=1, max_row=LAYOUT_SCAN_ROWS,
                                                      min_col=2, max_col=4, values_only=True))
@@ -545,7 +655,7 @@ def _drop_calc_chain(name, data, zf):
 def write_mgf_form(base_blob, sequence_rows, upstream, downstream, set_format_dna=False, layout=None):
     if layout is None:
         layout = form_layout(base_blob)
-    with zipfile.ZipFile(io.BytesIO(base_blob)) as zf:
+    with zipfile.ZipFile(_zip_source(base_blob)) as zf:
         paths = _sheet_paths(zf)
         replaced = {
             paths[SEQUENCE_SHEET]: _build_sequence_sheet(
@@ -603,12 +713,13 @@ def parse_file(filename, blob, template_loader=None):
             if _norm_header(meta.get("sheet", "")) == _norm_header(RESULTS_SHEET):
                 mode = "Results tab"
         else:
-            records = parse_text_list(blob.decode("utf-8-sig", errors="replace"))
+            records = parse_text_list(_source_bytes(blob).decode("utf-8-sig", errors="replace"))
         if not records:
             raise ParseError("No DNA sequences were found in this file.")
         names = [n for n, _ in records]
         seqs = [s for _, s in records]
         row_ids = list(range(FIRST_SEQUENCE_ROW, FIRST_SEQUENCE_ROW + len(seqs)))
+        del records  # a big pool is held once, not twice, while the output is built
         old_up = old_down = ""
         if template_loader is None:
             template_loader = DEFAULT_TEMPLATE.read_bytes
@@ -620,6 +731,7 @@ def parse_file(filename, blob, template_loader=None):
     if len(seqs) > MAX_SEQUENCES:
         raise ParseError(f"{len(seqs):,} sequences exceeds the form limit of {MAX_SEQUENCES:,}.")
     five, three, inserts = find_flanks(seqs)
+    del seqs  # the full sequences are no longer needed; the trimmed inserts replace them
     if old_up or old_down:
         warnings_.append("The form already had flanks; the detected shared sequence was added "
                          "inside them so each full oligo is unchanged.")
@@ -649,6 +761,7 @@ def parse_file(filename, blob, template_loader=None):
         updates[row] = cells
     xlsx = write_mgf_form(base, updates, upstream, downstream, set_format_dna=(mode == "sequence list"),
                           layout=layout)
+    del updates
 
     width = len(str(len(inserts)))
     csv_buf = io.StringIO()
@@ -695,26 +808,55 @@ class Upload:
 
     Colab's output frame is memory-limited: holding a whole 400k-row workbook (~40 MB of
     base64) or its ZIP there crashes the frame. So the page reads the file in small raw
-    slices, each base64-encoded on its own; this class decodes each slice straight into a
-    byte buffer and parses once the last arrives. The result stays on the kernel, where
-    the notebook writes it out and hands it to the browser with Colab's own downloader,
-    so the big bytes never pass back through the frame. Keyed by upload id; the front-end
-    sends one file at a time, so slices arrive in order.
+    slices, each base64-encoded on its own. Each slice is appended to a spool file on the
+    kernel's disk rather than to a buffer in RAM, and the workbook is then opened from
+    that file, so a very large upload never sits in memory twice. The result stays on the
+    kernel, where the notebook writes it out and hands it to the browser with Colab's own
+    downloader, so the big bytes never pass back through the frame. Keyed by upload id;
+    the front-end sends one file at a time, so slices arrive in order.
     """
 
-    def __init__(self, template_loader=None):
-        self._parts = {}      # upload_id -> bytearray of the file so far
+    def __init__(self, template_loader=None, spool_dir=None):
+        self._parts = {}      # upload_id -> [path, open handle, bytes written]
         self._results = {}    # upload_id -> (zip_name, zip_bytes)
         self._template_loader = template_loader
+        self._spool_dir = spool_dir
+
+    def _spool(self, upload_id, name):
+        part = self._parts.get(upload_id)
+        if part is None:
+            import tempfile
+            handle = tempfile.NamedTemporaryFile(
+                prefix="ofp_upload_", suffix=Path(name).suffix, dir=self._spool_dir, delete=False)
+            part = self._parts[upload_id] = [Path(handle.name), handle, 0]
+        return part
+
+    def _discard(self, upload_id):
+        part = self._parts.pop(upload_id, None)
+        if part is None:
+            return
+        path, handle, _ = part
+        try:
+            handle.close()
+        finally:
+            path.unlink(missing_ok=True)
 
     def receive(self, upload_id, name, index, total, chunk, is_last):
-        buf = self._parts.setdefault(upload_id, bytearray())
+        part = self._spool(upload_id, name)
         if chunk:
-            buf += base64.b64decode(chunk, validate=True)
+            data = base64.b64decode(chunk, validate=True)
+            part[1].write(data)
+            part[2] += len(data)
         if not is_last:
-            return {"ack": index, "bytes": len(buf)}
-        self._parts.pop(upload_id, None)
-        result = parse_file(name, bytes(buf), self._template_loader)
+            return {"ack": index, "bytes": part[2]}
+        path, handle, size = part
+        handle.flush()
+        handle.close()
+        try:
+            result = parse_file(name, path, self._template_loader)
+        finally:
+            self._parts.pop(upload_id, None)
+            path.unlink(missing_ok=True)
         zip_name, data = bundle(result)
         self._results[upload_id] = (zip_name, data)
         return {"ready": True, "name": zip_name, "bytes": len(data),
@@ -729,10 +871,14 @@ class Upload:
         try:
             return self.receive(upload_id, name, index, total, chunk, is_last)
         except ParseError as exc:
-            self._parts.pop(upload_id, None)
+            self._discard(upload_id)
             return {"error": str(exc)}
+        except MemoryError:
+            self._discard(upload_id)
+            return {"error": "This file is too large for the Colab runtime's memory. Split the "
+                             "pool into smaller files, or run the parser on a high-RAM runtime."}
         except Exception as exc:  # surface unexpected problems instead of a silent hang
-            self._parts.pop(upload_id, None)
+            self._discard(upload_id)
             return {"error": type(exc).__name__ + ": " + str(exc)}
 
 

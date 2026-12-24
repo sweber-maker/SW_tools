@@ -1,5 +1,8 @@
+test_chunked_upload_cleans_up_after_an_error (test_oligo_flank_parser.FlankTests.test_chunked_upload_cleans_up_after_an_error) ... ok
 test_chunked_upload_reassembles (test_oligo_flank_parser.FlankTests.test_chunked_upload_reassembles) ... ok
 test_chunked_upload_reports_errors (test_oligo_flank_parser.FlankTests.test_chunked_upload_reports_errors) ... ok
+test_chunked_upload_spools_to_disk (test_oligo_flank_parser.FlankTests.test_chunked_upload_spools_to_disk)
+The upload is written to a spool file, parsed from there, and cleaned up. ... ok
 test_csv_with_header (test_oligo_flank_parser.FlankTests.test_csv_with_header) ... ok
 test_current_template_is_oct_2026 (test_oligo_flank_parser.FlankTests.test_current_template_is_oct_2026) ... ok
 test_fasta_multiline (test_oligo_flank_parser.FlankTests.test_fasta_multiline) ... ok
@@ -12,11 +15,17 @@ test_mgf_form_input (test_oligo_flank_parser.FlankTests.test_mgf_form_input) ...
 test_notebook_embeds_current_module (test_oligo_flank_parser.FlankTests.test_notebook_embeds_current_module) ... ok
 test_notebook_uses_chunked_callback (test_oligo_flank_parser.FlankTests.test_notebook_uses_chunked_callback) ... ok
 test_older_mar_2026_form_filled_in_place (test_oligo_flank_parser.FlankTests.test_older_mar_2026_form_filled_in_place) ... ok
+test_page_explains_a_dead_runtime (test_oligo_flank_parser.FlankTests.test_page_explains_a_dead_runtime) ... ok
+test_parse_file_accepts_a_path (test_oligo_flank_parser.FlankTests.test_parse_file_accepts_a_path)
+Uploads are spooled to disk, so the workbook is opened from a path, not from RAM. ... ok
 test_rejects_aa_form (test_oligo_flank_parser.FlankTests.test_rejects_aa_form) ... ok
 test_rejects_single_and_non_dna (test_oligo_flank_parser.FlankTests.test_rejects_single_and_non_dna) ... ok
 test_results_tab_is_parsed_and_other_tabs_ignored (test_oligo_flank_parser.FlankTests.test_results_tab_is_parsed_and_other_tabs_ignored) ... ok
+test_results_tab_over_the_form_limit_is_rejected_before_reading (test_oligo_flank_parser.FlankTests.test_results_tab_over_the_form_limit_is_rejected_before_reading) ... ok
 test_results_tab_rejects_failed_rows (test_oligo_flank_parser.FlankTests.test_results_tab_rejects_failed_rows) ... ok
 test_results_tab_warns_on_mismatched_declared_flank (test_oligo_flank_parser.FlankTests.test_results_tab_warns_on_mismatched_declared_flank) ... ok
+test_results_tab_with_shared_strings (test_oligo_flank_parser.FlankTests.test_results_tab_with_shared_strings)
+Excel-saved workbooks keep their text in a shared-string table, not in the cells. ... ok
 test_results_tab_without_other_tabs (test_oligo_flank_parser.FlankTests.test_results_tab_without_other_tabs) ... ok
 test_sequence_styles_follow_template (test_oligo_flank_parser.FlankTests.test_sequence_styles_follow_template) ... ok
 test_short_flank_warning (test_oligo_flank_parser.FlankTests.test_short_flank_warning) ... ok
@@ -26,6 +35,6 @@ test_xlsx_plain_list (test_oligo_flank_parser.FlankTests.test_xlsx_plain_list) .
 test_private_fixtures (test_oligo_flank_parser.PrivateFixtureTests.test_private_fixtures) ... skipped 'OFP_PRIVATE_FIXTURES not set; private fixtures NOT tested'
 
 ----------------------------------------------------------------------
-Ran 26 tests in 5.248s
+Ran 32 tests in 6.585s
 
 OK (skipped=1)

@@ -199,6 +199,77 @@ class FlankTests(unittest.TestCase):
         self.check(result, self.names)
         self.assertTrue(any("not shared by every optimised sequence" in w for w in result["warnings"]))
 
+    def shared_string_results_workbook(self):
+        """A Results tab written the way Excel writes one: every cell a shared-string index."""
+        strings, index = [], {}
+
+        def si(text):
+            if text not in index:
+                index[text] = len(strings)
+                strings.append(text)
+            return index[text]
+
+        header = ["Name", "Optimized Sequence", "Fixed 5' DNA flank", "Fixed 3' DNA flank",
+                  "Success/Failure"]
+        rows = [header] + [[n, s, UP, DOWN, "SUCCESS"] for n, s in zip(self.names, self.full)]
+        body = []
+        for r, row in enumerate(rows, 1):
+            cells = "".join(f'<c r="{chr(65 + c)}{r}" t="s"><v>{si(v)}</v></c>'
+                            for c, v in enumerate(row))
+            body.append(f'<row r="{r}">{cells}</row>')
+        sheet = ('<?xml version="1.0"?><worksheet xmlns="' + ofp.NS_MAIN + '">'
+                 f'<dimension ref="A1:E{len(rows)}"/><sheetData>{"".join(body)}</sheetData></worksheet>')
+        shared = ('<?xml version="1.0"?><sst xmlns="' + ofp.NS_MAIN + '" '
+                  f'count="{len(strings)}" uniqueCount="{len(strings)}">'
+                  + "".join(f"<si><t>{s}</t></si>" for s in strings) + "</sst>")
+        out = io.BytesIO()
+        with zipfile.ZipFile(out, "w") as zf:
+            zf.writestr("[Content_Types].xml",
+                        '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/'
+                        'package/2006/content-types"><Default Extension="xml" '
+                        'ContentType="application/xml"/></Types>')
+            zf.writestr("_rels/.rels",
+                        '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats'
+                        '.org/package/2006/relationships"><Relationship Id="rId1" Target="xl/'
+                        'workbook.xml" Type="http://schemas.openxmlformats.org/officeDocument/'
+                        '2006/relationships/officeDocument"/></Relationships>')
+            zf.writestr("xl/workbook.xml",
+                        '<?xml version="1.0"?><workbook xmlns="' + ofp.NS_MAIN + '" '
+                        'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/'
+                        'relationships"><sheets><sheet name="Results" sheetId="1" r:id="rId1"/>'
+                        "</sheets></workbook>")
+            zf.writestr("xl/_rels/workbook.xml.rels",
+                        '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats'
+                        '.org/package/2006/relationships"><Relationship Id="rId1" '
+                        'Target="worksheets/sheet1.xml" Type="http://schemas.openxmlformats.org/'
+                        'officeDocument/2006/relationships/worksheet"/></Relationships>')
+            zf.writestr("xl/worksheets/sheet1.xml", sheet)
+            zf.writestr("xl/sharedStrings.xml", shared)
+        return out.getvalue()
+
+    def test_results_tab_with_shared_strings(self):
+        """Excel-saved workbooks keep their text in a shared-string table, not in the cells."""
+        self.check(ofp.parse_file("excel_saved.xlsx", self.shared_string_results_workbook()),
+                   self.names)
+
+    def test_results_tab_over_the_form_limit_is_rejected_before_reading(self):
+        blob = self.results_workbook()
+        original = ofp.MAX_SEQUENCES
+        ofp.MAX_SEQUENCES = 3
+        try:
+            with self.assertRaisesRegex(ofp.ParseError, "more than the form's limit"):
+                ofp.parse_file("too_big.xlsx", blob)
+        finally:
+            ofp.MAX_SEQUENCES = original
+
+    def test_parse_file_accepts_a_path(self):
+        """Uploads are spooled to disk, so the workbook is opened from a path, not from RAM."""
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "codon_opt.xlsx"
+            path.write_bytes(self.results_workbook())
+            self.check(ofp.parse_file(path.name, path), self.names)
+
     def test_form_structure_preserved(self):
         result = ofp.parse_file("list.txt", "\n".join(self.full).encode())
         out = next(v for k, v in result["files"].items() if k.endswith(".xlsx"))
@@ -271,6 +342,41 @@ class FlankTests(unittest.TestCase):
                              sorted(["Customer_MGF_parsed_v" + ofp.VERSION + ext for ext in (".xlsx", ".csv")]))
         self.assertFalse(uploader._parts)      # input buffers released
         self.assertFalse(uploader._results)    # result released on pop
+
+    def test_chunked_upload_spools_to_disk(self):
+        """The upload is written to a spool file, parsed from there, and cleaned up."""
+        import base64
+        import tempfile
+        blob = self.results_workbook()
+        with tempfile.TemporaryDirectory() as folder:
+            uploader = ofp.Upload(lambda: TEMPLATE, spool_dir=folder)
+            raw_chunks = [blob[i:i + 4000] for i in range(0, len(blob), 4000)]
+            self.assertGreater(len(raw_chunks), 1)
+            for i, raw in enumerate(raw_chunks):
+                is_last = i == len(raw_chunks) - 1
+                result = uploader.receive_json("spool", "codon_opt.xlsx", i, len(raw_chunks),
+                                               base64.b64encode(raw).decode("ascii"), is_last)
+                self.assertNotIn("error", result)
+                if not is_last:  # the bytes live on disk, not in the kernel's memory
+                    self.assertTrue(list(Path(folder).iterdir()))
+            self.assertTrue(result["ready"])
+            uploader.pop_result("spool")
+            self.assertEqual(list(Path(folder).iterdir()), [])
+
+    def test_chunked_upload_cleans_up_after_an_error(self):
+        import base64
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder:
+            uploader = ofp.Upload(lambda: TEMPLATE, spool_dir=folder)
+            result = uploader.receive_json("bad", "junk.xlsx", 0, 1,
+                                           base64.b64encode(b"not a workbook").decode("ascii"), True)
+            self.assertIn("error", result)
+            self.assertEqual(list(Path(folder).iterdir()), [])
+
+    def test_page_explains_a_dead_runtime(self):
+        html = (ROOT / "upload.html").read_text()
+        self.assertIn("runtime died", html.lower())
+        self.assertIn("r.data&&r.data['application/json']", html)  # never dereferenced blind
 
     def test_chunked_upload_reports_errors(self):
         import base64

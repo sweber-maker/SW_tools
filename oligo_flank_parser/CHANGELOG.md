@@ -1,5 +1,13 @@
 # Oligo flank parser changelog
 
+## 1.07 — 2026-12-24
+- Fixed large codon-optimisation workbooks killing the Colab runtime ("Runtime died", or a `Cannot read properties of undefined` error in the page, which was the same crash seen from the browser side).
+- A `Results` tab is now read straight from the sheet XML as a stream, with the shared-string table loaded only if the workbook uses one; openpyxl is no longer used for it. A 400,000-row results workbook parses end to end in ~1 minute at ~1.2 GB of RAM (was ~1.4 GB and twice as slow, with openpyxl's row objects on top).
+- The tab's size is checked before anything is read: a file over the form's 696,000-sequence limit is now rejected in about a second, with a message saying how far over it is and to split the pool, instead of running the runtime out of memory first.
+- Uploads are spooled to a file on the kernel's disk and the workbook is opened from that path, so a large upload is no longer held in memory as well. Spool files are deleted after parsing and after any error.
+- `parse_file` accepts a path as well as bytes, for the same reason.
+- The upload page no longer dereferences a dead kernel's reply: if the runtime stops responding it says so and tells you to reconnect and try a smaller file. A `MemoryError` on the kernel is reported the same way.
+
 ## 1.06 — 2026-12-24
 - Accepts a codon-optimisation output workbook. A tab named `Results` now wins outright: only that tab is parsed, every other tab (`Summary` and the like) is ignored, and nothing from them reaches the output.
 - The `Results` tab is read by header, not by guesswork: names from `Name`, sequences from `Optimized Sequence` (the full optimised construct, so the fixed flanks are detected and trimmed back to the ORF).

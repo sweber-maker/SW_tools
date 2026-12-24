@@ -27,7 +27,15 @@
    reader.onerror=()=>reject(new Error('Could not read this file. Please try again.'));
    reader.readAsDataURL(blob);
  });
- const invoke=(cb,args)=>google.colab.kernel.invokeFunction(cb,args,{}).then(r=>r.data['application/json']);
+ // A dead kernel resolves with nothing (or rejects with "Runtime died"), so say what that
+ // means instead of letting a TypeError reach the user.
+ const RUNTIME_GONE='The Colab runtime stopped responding, which almost always means the file '
+   +'was too large for its memory. Reconnect the runtime (Runtime ▸ Restart), click ▶ again, '
+   +'and try a smaller file or a high-RAM runtime.';
+ const invoke=(cb,args)=>google.colab.kernel.invokeFunction(cb,args,{}).then(
+   r=>{const out=r&&r.data&&r.data['application/json']; if(!out) throw new Error(RUNTIME_GONE); return out;},
+   error=>{throw new Error(/runtime died|not defined|disconnect/i.test(String(error&&error.message||error))
+     ?RUNTIME_GONE:String(error&&error.message||error));});
  async function sendFile(file,status){
    const uploadId=((self.crypto&&crypto.randomUUID&&crypto.randomUUID())||String(Math.random())).replace(/\W/g,'');
    const total=Math.max(1,Math.ceil(file.size/SLICE));

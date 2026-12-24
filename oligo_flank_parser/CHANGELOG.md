@@ -1,5 +1,12 @@
 # Oligo flank parser changelog
 
+## 1.06 — 2026-12-24
+- Accepts a codon-optimisation output workbook. A tab named `Results` now wins outright: only that tab is parsed, every other tab (`Summary` and the like) is ignored, and nothing from them reaches the output.
+- The `Results` tab is read by header, not by guesswork: names from `Name`, sequences from `Optimized Sequence` (the full optimised construct, so the fixed flanks are detected and trimmed back to the ORF).
+- A `Results` row whose `Success/Failure` is not `SUCCESS`, or that has no optimised sequence, stops the run and names the first offender; a partially failed set is never exported.
+- The `Fixed 5' / 3' DNA flank` columns are cross-checked against the detected flanks; a mismatch or a mixture of declared flanks is reported as a warning and the detected flank is used.
+- Verified on a 200,000-row `Results` workbook (parsed in ~35 s) and on the 19-row codon-optimisation example.
+
 ## 1.05 — 2026-12-21
 - Output form is now the **Oct 2026** MGF submission form (`templates/MGF_SubmissionForm_Oct_2026.xlsx`). A plain list such as a `name,sequence` CSV has its shared flanks split off and is entered into that form: upstream flank in D15, downstream flank in D18, DNA in D10, names and trimmed sequences in Sequence Input A/B from row 3.
 - Flank and format cells are located by their column-B labels instead of fixed addresses, because the Oct 2026 form moved them down one row (D14/D17 → D15/D18). Filled Mar 2026 forms are still read and filled in place, with a warning that the layout is older.

@@ -153,6 +153,52 @@ class FlankTests(unittest.TestCase):
         wb.save(buf)
         self.check(ofp.parse_file("list.xlsx", buf.getvalue()), self.names)
 
+    def results_workbook(self, statuses=None, five=None, three=None, extra_tab=True):
+        """A codon-optimisation output: a Summary tab plus the Results tab this parser reads."""
+        wb = openpyxl.Workbook()
+        if extra_tab:
+            summary = wb.active
+            summary.title = "Summary"
+            summary.append(["JSDT Optimization Summary", "Value"])
+            summary.append(["Input sequences", str(len(self.full))])
+            results = wb.create_sheet("Results")
+        else:
+            results = wb.active
+            results.title = "Results"
+        results.append(["Name", "Sequence (AA, DNA, or RNA)", "Fixed 5' DNA flank",
+                        "Fixed 3' DNA flank", "Organism of Expression", "Kazusa Host Organism",
+                        "Optimized Sequence", "Optimized ORF", "Success/Failure",
+                        "Reason for Failure"])
+        for i, (name, seq) in enumerate(zip(self.names, self.full)):
+            status = (statuses or {}).get(i, "SUCCESS")
+            results.append([name, "MGWARQAPGKGLEWVSG", five if five is not None else UP,
+                            three if three is not None else DOWN, "S. Cerevisiae",
+                            "S. cerevisiae", seq, self.inserts[i], status,
+                            None if status == "SUCCESS" else "complexity"])
+        buf = io.BytesIO()
+        wb.save(buf)
+        return buf.getvalue()
+
+    def test_results_tab_is_parsed_and_other_tabs_ignored(self):
+        result = ofp.parse_file("codon_opt.xlsx", self.results_workbook())
+        self.assertEqual(result["mode"], "Results tab")
+        self.check(result, self.names)
+        self.assertEqual(result["warnings"], [])
+
+    def test_results_tab_without_other_tabs(self):
+        result = ofp.parse_file("codon_opt.xlsx", self.results_workbook(extra_tab=False))
+        self.check(result, self.names)
+
+    def test_results_tab_rejects_failed_rows(self):
+        blob = self.results_workbook(statuses={3: "FAILURE"})
+        with self.assertRaisesRegex(ofp.ParseError, "did not optimise successfully"):
+            ofp.parse_file("codon_opt.xlsx", blob)
+
+    def test_results_tab_warns_on_mismatched_declared_flank(self):
+        result = ofp.parse_file("codon_opt.xlsx", self.results_workbook(five="ACGTACGTACGTACGT"))
+        self.check(result, self.names)
+        self.assertTrue(any("not shared by every optimised sequence" in w for w in result["warnings"]))
+
     def test_form_structure_preserved(self):
         result = ofp.parse_file("list.txt", "\n".join(self.full).encode())
         out = next(v for k, v in result["files"].items() if k.endswith(".xlsx"))

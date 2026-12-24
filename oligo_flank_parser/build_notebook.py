@@ -91,9 +91,11 @@ display(HTML(UPLOAD_HTML.replace("__HOST_ID__", _host).replace("__CALLBACK_UPLOA
             {"id": "intro", "cell_type": "markdown", "metadata": {"id": "intro"},
              "source": [f"# Oligo flank parser · {ofp.VERSION}\n",
                         "**Click ▶ below once**, then drop or choose one or more files.\n",
-                        "Accepts a filled MGF submission form (.xlsx) or a plain sequence list "
-                        "(.csv, .xlsx, FASTA, .txt). Each file downloads as a ZIP with the parsed "
-                        "MGF form and a Name / 5' Flank / Sequence / 3' Flank CSV.\n"]},
+                        "Accepts a filled MGF submission form (.xlsx), a codon-optimisation output "
+                        "workbook with a `Results` tab (only that tab is read), or a plain "
+                        "sequence list (.csv, .xlsx, FASTA, .txt). Each file downloads as a ZIP "
+                        "with the parsed MGF form and a Name / 5' Flank / Sequence / 3' Flank "
+                        "CSV.\n"]},
             {"id": "parser", "cell_type": "code", "execution_count": None, "outputs": [],
              "metadata": {"id": "parser", "cellView": "form", "tags": ["hide-input"]},
              "source": code.splitlines(keepends=True)},

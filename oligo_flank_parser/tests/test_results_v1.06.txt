@@ -14,6 +14,10 @@ test_notebook_uses_chunked_callback (test_oligo_flank_parser.FlankTests.test_not
 test_older_mar_2026_form_filled_in_place (test_oligo_flank_parser.FlankTests.test_older_mar_2026_form_filled_in_place) ... ok
 test_rejects_aa_form (test_oligo_flank_parser.FlankTests.test_rejects_aa_form) ... ok
 test_rejects_single_and_non_dna (test_oligo_flank_parser.FlankTests.test_rejects_single_and_non_dna) ... ok
+test_results_tab_is_parsed_and_other_tabs_ignored (test_oligo_flank_parser.FlankTests.test_results_tab_is_parsed_and_other_tabs_ignored) ... ok
+test_results_tab_rejects_failed_rows (test_oligo_flank_parser.FlankTests.test_results_tab_rejects_failed_rows) ... ok
+test_results_tab_warns_on_mismatched_declared_flank (test_oligo_flank_parser.FlankTests.test_results_tab_warns_on_mismatched_declared_flank) ... ok
+test_results_tab_without_other_tabs (test_oligo_flank_parser.FlankTests.test_results_tab_without_other_tabs) ... ok
 test_sequence_styles_follow_template (test_oligo_flank_parser.FlankTests.test_sequence_styles_follow_template) ... ok
 test_short_flank_warning (test_oligo_flank_parser.FlankTests.test_short_flank_warning) ... ok
 test_tsv_sequence_only (test_oligo_flank_parser.FlankTests.test_tsv_sequence_only) ... ok
@@ -22,6 +26,6 @@ test_xlsx_plain_list (test_oligo_flank_parser.FlankTests.test_xlsx_plain_list) .
 test_private_fixtures (test_oligo_flank_parser.PrivateFixtureTests.test_private_fixtures) ... skipped 'OFP_PRIVATE_FIXTURES not set; private fixtures NOT tested'
 
 ----------------------------------------------------------------------
-Ran 22 tests in 5.140s
+Ran 26 tests in 5.248s
 
 OK (skipped=1)

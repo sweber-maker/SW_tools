@@ -8,9 +8,11 @@ sequence, and writes:
   form, D14 / D17 on the older Mar 2026 form) and the trimmed sequences in 'Sequence Input'!B.
 * ``<stem>_parsed_v<VERSION>.csv`` - Name, 5' Flank, Sequence, 3' Flank.
 
-Accepted inputs: a filled MGF submission form (.xlsx), or a plain sequence list in
-.csv/.tsv, .xlsx, FASTA or .txt. A plain list is placed into the blank Oct 2026 MGF template. The flank and format cells are
-found by their labels in column B, so filled forms of either layout are read and written.
+Accepted inputs: a filled MGF submission form (.xlsx), a codon-optimisation output
+workbook with a ``Results`` tab, or a plain sequence list in .csv/.tsv, .xlsx, FASTA or
+.txt. Anything that is not already an MGF form is placed into the blank Oct 2026 MGF
+template. The flank and format cells are found by their labels in column B, so filled
+forms of either layout are read and written.
 
 The form is edited at the XML level so its formulas, dropdowns, protection and images
 are kept exactly as Twist ships them.
@@ -24,10 +26,11 @@ import re
 import zipfile
 from pathlib import Path
 
-VERSION = "1.05"
+VERSION = "1.06"
 SUFFIX = "_parsed_v" + VERSION
 ORDER_SHEET = "Order design and details"
 SEQUENCE_SHEET = "Sequence Input"
+RESULTS_SHEET = "Results"
 FIRST_SEQUENCE_ROW = 3
 MAX_SEQUENCES = 696000
 MIN_FLANK_BP = 20
@@ -144,7 +147,95 @@ def parse_text_list(text):
     return records
 
 
-def parse_excel_list(blob):
+def _norm_header(value):
+    if value is None:
+        return ""
+    return re.sub(r"\s+", " ", str(value).replace("\u2019", "'").strip().lower())
+
+
+# Header names of the codon-optimisation Results tab, each in preference order.
+RESULTS_SEQ_HEADERS = ("optimized sequence", "optimised sequence", "optimized orf",
+                       "optimised orf", "sequence (aa, dna, or rna)", "sequence")
+RESULTS_NAME_HEADERS = ("name", "id", "construct", "sequence name")
+RESULTS_STATUS_HEADERS = ("success/failure", "success / failure", "status")
+RESULTS_REASON_HEADERS = ("reason for failure", "failure reason")
+RESULTS_FIVE_HEADERS = ("fixed 5' dna flank", "fixed 5' flank")
+RESULTS_THREE_HEADERS = ("fixed 3' dna flank", "fixed 3' flank")
+RESULTS_HEADER_SCAN_ROWS = 20
+
+
+def read_results_sheet(ws):
+    """Read a codon-optimisation ``Results`` tab. Returns (records, meta).
+
+    Only this tab is read; any other tab in the workbook (``Summary`` and friends) is
+    ignored, and nothing from it reaches the output. The full optimised sequence is used
+    so the shared flanks can be detected, names come from the ``Name`` column, and any
+    row that did not optimise successfully stops the run rather than being exported.
+    """
+    rows = ws.iter_rows(values_only=True)
+    headers = None
+    for index, row in enumerate(rows):
+        candidate = [_norm_header(v) for v in row]
+        if any(h in RESULTS_SEQ_HEADERS for h in candidate):
+            headers = candidate
+            break
+        if index >= RESULTS_HEADER_SCAN_ROWS:
+            break
+    if headers is None:
+        raise ParseError("The 'Results' tab has no recognisable sequence column "
+                         "(expected a header such as 'Optimized Sequence').")
+
+    def column(options):
+        for option in options:
+            if option in headers:
+                return headers.index(option)
+        return None
+
+    seq_i = column(RESULTS_SEQ_HEADERS)
+    name_i = column(RESULTS_NAME_HEADERS)
+    status_i = column(RESULTS_STATUS_HEADERS)
+    reason_i = column(RESULTS_REASON_HEADERS)
+    five_i = column(RESULTS_FIVE_HEADERS)
+    three_i = column(RESULTS_THREE_HEADERS)
+
+    records, failures, fives, threes = [], [], set(), set()
+    for offset, row in enumerate(rows):
+        def cell(i):
+            if i is None or i >= len(row) or row[i] is None:
+                return ""
+            return str(row[i]).strip()
+        seq, name = cell(seq_i), cell(name_i)
+        if not seq and not name:
+            continue
+        label = name or f"row {offset + 2}"
+        status = cell(status_i).upper()
+        if status and not status.startswith("SUCCESS"):
+            failures.append((label, cell(reason_i) or status))
+            continue
+        if not seq:
+            failures.append((label, "no sequence in the optimised sequence column"))
+            continue
+        records.append((name, clean_sequence(seq)))
+        if cell(five_i):
+            fives.add(clean_sequence(cell(five_i)))
+        if cell(three_i):
+            threes.add(clean_sequence(cell(three_i)))
+    if failures:
+        first, reason = failures[0]
+        raise ParseError(f"The 'Results' tab has {len(failures):,} row(s) that did not optimise "
+                         f"successfully (first: {first} - {reason}). Remove or fix them and "
+                         "resubmit; a partially failed set is never exported.")
+    meta = {"sheet": ws.title, "column": headers[seq_i],
+            "declared_five": sorted(fives), "declared_three": sorted(threes)}
+    return records, meta
+
+
+def parse_excel_list_meta(blob):
+    """Return (records, meta) for a non-MGF workbook.
+
+    A tab named ``Results`` wins outright: only that tab is read. Otherwise the first tab
+    holding DNA is used, as before.
+    """
     import openpyxl
     import warnings
     with warnings.catch_warnings():
@@ -152,12 +243,19 @@ def parse_excel_list(blob):
         wb = openpyxl.load_workbook(io.BytesIO(blob), read_only=True, data_only=True)
     try:
         for ws in wb.worksheets:
+            if _norm_header(ws.title) == _norm_header(RESULTS_SHEET):
+                return read_results_sheet(ws)
+        for ws in wb.worksheets:
             records = [r for r in (_row_to_record(row) for row in ws.iter_rows(values_only=True)) if r]
             if records:
-                return records
+                return records, {"sheet": ws.title}
     finally:
         wb.close()
-    return []
+    return [], {}
+
+
+def parse_excel_list(blob):
+    return parse_excel_list_meta(blob)[0]
 
 
 # --------------------------------------------------------------------------- xlsx XML
@@ -481,6 +579,7 @@ def parse_file(filename, blob, template_loader=None):
     """Parse one upload. Returns a dict with result data, files and warnings."""
     ext = Path(filename).suffix.lower()
     warnings_ = []
+    meta = {}
     if ext in EXCEL_EXTENSIONS and is_mgf_form(blob):
         mode = "MGF form"
         rows, old_up, old_down, fmt, layout = read_mgf_form(blob)
@@ -500,7 +599,9 @@ def parse_file(filename, blob, template_loader=None):
     elif ext in EXCEL_EXTENSIONS or ext in TEXT_EXTENSIONS:
         mode = "sequence list"
         if ext in EXCEL_EXTENSIONS:
-            records = parse_excel_list(blob)
+            records, meta = parse_excel_list_meta(blob)
+            if _norm_header(meta.get("sheet", "")) == _norm_header(RESULTS_SHEET):
+                mode = "Results tab"
         else:
             records = parse_text_list(blob.decode("utf-8-sig", errors="replace"))
         if not records:
@@ -523,6 +624,16 @@ def parse_file(filename, blob, template_loader=None):
         warnings_.append("The form already had flanks; the detected shared sequence was added "
                          "inside them so each full oligo is unchanged.")
     upstream, downstream = old_up + five, three + old_down
+    for label, declared, flank, matches in (
+            ("5'", meta.get("declared_five") or [], upstream, str.startswith),
+            ("3'", meta.get("declared_three") or [], downstream, str.endswith)):
+        if len(declared) > 1:
+            warnings_.append(f"The 'Results' tab declares {len(declared)} different fixed {label} "
+                             "flanks; the detected shared flank is used.")
+        elif declared and not matches(flank, declared[0]):
+            warnings_.append(f"The fixed {label} flank declared in the 'Results' tab "
+                             f"({declared[0]}) is not shared by every optimised sequence; "
+                             f"the detected flank ({flank or 'none'}) is used instead.")
     for label, flank in (("5'", upstream), ("3'", downstream)):
         if len(flank) < MIN_FLANK_BP:
             warnings_.append(f"{label} flank is {len(flank)} bp; the form requires {MIN_FLANK_BP}+ bp.")

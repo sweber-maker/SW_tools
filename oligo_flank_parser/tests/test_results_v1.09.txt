@@ -31,12 +31,13 @@ test_results_tab_without_other_tabs (test_oligo_flank_parser.FlankTests.test_res
 test_sequence_styles_follow_template (test_oligo_flank_parser.FlankTests.test_sequence_styles_follow_template) ... ok
 test_short_flank_warning (test_oligo_flank_parser.FlankTests.test_short_flank_warning) ... ok
 test_single_part_keeps_the_plain_file_names (test_oligo_flank_parser.FlankTests.test_single_part_keeps_the_plain_file_names) ... ok
+test_split_plan_is_even_and_complete (test_oligo_flank_parser.FlankTests.test_split_plan_is_even_and_complete) ... ok
 test_tsv_sequence_only (test_oligo_flank_parser.FlankTests.test_tsv_sequence_only) ... ok
 test_txt_plain (test_oligo_flank_parser.FlankTests.test_txt_plain) ... ok
 test_xlsx_plain_list (test_oligo_flank_parser.FlankTests.test_xlsx_plain_list) ... ok
 test_private_fixtures (test_oligo_flank_parser.PrivateFixtureTests.test_private_fixtures) ... skipped 'OFP_PRIVATE_FIXTURES not set; private fixtures NOT tested'
 
 ----------------------------------------------------------------------
-Ran 33 tests in 6.914s
+Ran 34 tests in 6.638s
 
 OK (skipped=1)

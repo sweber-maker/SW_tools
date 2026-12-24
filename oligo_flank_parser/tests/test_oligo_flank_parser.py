@@ -256,11 +256,12 @@ class FlankTests(unittest.TestCase):
         """A pool past one form's capacity becomes numbered parts plus a manifest."""
         result = ofp.parse_file("big_pool.xlsx", self.results_workbook(), split_size=5)
         stem = "big_pool_parsed_v" + ofp.VERSION
-        self.assertEqual([p["sequences"] for p in result["parts"]], [5, 5, 2])
+        # Even parts, as the oligo file splitter does it: 12 in threes, not 5 / 5 / 2.
+        self.assertEqual([p["sequences"] for p in result["parts"]], [4, 4, 4])
         self.assertEqual(sorted(result["files"]), sorted(
             [f"{stem}_part{i}of3{ext}" for i in (1, 2, 3) for ext in (".xlsx", ".csv")]
             + [stem + "_manifest.csv"]))
-        self.assertTrue(any("split into 3 forms" in w for w in result["warnings"]))
+        self.assertTrue(any("split evenly into 3 forms" in w for w in result["warnings"]))
 
         # Every sequence appears once, in order, across the parts, trimmed as usual.
         seen = []
@@ -283,6 +284,16 @@ class FlankTests(unittest.TestCase):
             result["files"][stem + "_manifest.csv"].decode("utf-8-sig"))))
         self.assertEqual(manifest[0][0], "Part")
         self.assertEqual([row[0] for row in manifest[1:]], ["1 of 3", "2 of 3", "3 of 3"])
+
+    def test_split_plan_is_even_and_complete(self):
+        for total, cap in ((1_500_000, 696_000), (4_000_000, 696_000), (696_001, 696_000), (10, 4)):
+            sizes = ofp.plan_split(total, cap)
+            with self.subTest(total=total):
+                self.assertEqual(sum(sizes), total)
+                self.assertLessEqual(max(sizes), cap)
+                self.assertLessEqual(max(sizes) - min(sizes), 1)      # as even as it can be
+                self.assertEqual(len(sizes), -(-total // cap))        # and as few files as it can be
+        self.assertEqual(ofp.plan_split(1_500_000, 696_000), [500_000] * 3)
 
     def test_single_part_keeps_the_plain_file_names(self):
         result = ofp.parse_file("codon_opt.xlsx", self.results_workbook())

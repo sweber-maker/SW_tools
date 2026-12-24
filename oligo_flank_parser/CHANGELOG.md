@@ -1,5 +1,8 @@
 # Oligo flank parser changelog
 
+## 1.09 — 2026-12-24
+- Parts are now **evenly sized**, matching the oligo file splitter's `plan_split`: as few forms as possible, rows shared out equally, remainder spread one row at a time. 1,500,000 sequences become three forms of 500,000 rather than 696,000 / 696,000 / 108,000 as in 1.08.
+
 ## 1.08 — 2026-12-24
 - **Large pools are now split instead of refused.** A pool past one form's capacity (696,000 sequences) is written as numbered forms — `<name>_parsed_v1.08_part1of6.xlsx` and its CSV, in sheet order — plus a manifest CSV listing each part, its sequence count, first and last name, and the flanks. This is what the parser was for; 1.07 rejected these files instead.
 - **Nothing is held in memory any more.** The input is streamed twice (once to find the shared flanks, once to write the output) and only the running flanks are kept; a shared-string table is spooled to disk and read back by offset (8 bytes per string in RAM); each part's sequences are spooled to its CSV and streamed from there into its form; finished files are added to the ZIP from disk; and the ZIP is handed to Colab by path instead of as bytes. A 400 MB workbook now costs about as much memory as a small one.

@@ -26,7 +26,7 @@ import re
 import zipfile
 from pathlib import Path
 
-VERSION = "1.08"
+VERSION = "1.09"
 SUFFIX = "_parsed_v" + VERSION
 ORDER_SHEET = "Order design and details"
 SEQUENCE_SHEET = "Sequence Input"
@@ -822,6 +822,24 @@ def output_stem(filename):
     return Path(filename).stem + SUFFIX
 
 
+def plan_split(total_rows, max_rows):
+    """Sizes of the output parts: as few as possible, and as even as they can be.
+
+    The same plan as the oligo file splitter: ``ceil(total / max)`` files, the rows shared
+    out equally and any remainder spread one row at a time over the first files. 1,500,000
+    sequences in forms of at most 696,000 become 500,000 / 500,000 / 500,000, not
+    696,000 / 696,000 / 108,000.
+    """
+    import math
+    if total_rows <= 0:
+        return []
+    files = max(1, math.ceil(total_rows / max_rows))
+    base, extra = divmod(total_rows, files)
+    sizes = [base + (1 if i < extra else 0) for i in range(files)]
+    assert max(sizes) <= max_rows and sum(sizes) == total_rows
+    return sizes
+
+
 def part_name(stem, index, total, extension):
     """``<stem>.xlsx`` for a single form, ``<stem>_part1of6.xlsx`` when the pool is split."""
     if total <= 1:
@@ -850,7 +868,6 @@ def parse_to_zip(filename, source, zip_path, template_loader=None, spool_dir=Non
     """
     import contextlib
     import itertools
-    import math
     import tempfile
 
     split = split_size or SPLIT_SIZE
@@ -923,10 +940,14 @@ def parse_to_zip(filename, source, zip_path, template_loader=None, spool_dir=Non
             warnings_.append("Some sequences contain non-ACGT characters; the form accepts "
                              "ACGT only.")
 
-        total_parts = max(1, math.ceil(count / split))
+        sizes = plan_split(count, split)
+        total_parts = len(sizes)
         if total_parts > 1:
+            spread = (f"{min(sizes):,}" if min(sizes) == max(sizes)
+                      else f"{min(sizes):,}-{max(sizes):,}")
             warnings_.append(f"{count:,} sequences is more than one form holds ({split:,}), so the "
-                             f"pool was split into {total_parts} forms; order them together.")
+                             f"pool was split evenly into {total_parts} forms of {spread} "
+                             "sequences each; order them together.")
         base = base_loader()
         width = len(str(count))
         stem = output_stem(filename)
@@ -935,7 +956,7 @@ def parse_to_zip(filename, source, zip_path, template_loader=None, spool_dir=Non
         parts = []
         spool = Path(spool_dir) if spool_dir else Path(zip_path).parent
         with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as out:
-            for index in range(1, total_parts + 1):
+            for index, size in enumerate(sizes, 1):
                 csv_name = part_name(stem, index, total_parts, ".csv")
                 xlsx_name = part_name(stem, index, total_parts, ".xlsx")
                 csv_path = Path(tempfile.mkstemp(prefix="ofp_part_", suffix=".csv", dir=spool)[1])
@@ -945,7 +966,7 @@ def parse_to_zip(filename, source, zip_path, template_loader=None, spool_dir=Non
                     with csv_path.open("w", encoding="utf-8-sig", newline="") as handle:
                         writer = csv.writer(handle, lineterminator="\r\n")
                         writer.writerow(["Name", "5' Flank", "Sequence", "3' Flank"])
-                        for name, seq in itertools.islice(stream, split):
+                        for name, seq in itertools.islice(stream, size):
                             number += 1
                             label = name or f"seq_{number:0{width}d}"
                             insert = seq[len(five):len(seq) - len(three)] if three else seq[len(five):]

@@ -1,5 +1,18 @@
 # Oligo file splitter changelog
 
+## 1.05 — 2026-12-28
+- **The notebook installs `xlsxwriter` if the runtime lacks it.** 1.04 assumed Colab
+  ships it; where it does not, a 280 MB download finished and *then* the split died on
+  `ModuleNotFoundError`. The check now runs before the download, so nothing is wasted,
+  and if the install itself fails the cell says so in a sentence with the pip output.
+- The engine raises a plain "Excel files need the xlsxwriter package" instead of an
+  import error, for anyone running it outside the notebook.
+- Silenced the `google_auth_httplib2` per-request-timeout warning, which was logged on
+  every request and asks for exactly what 1.04 already does — the timeout is set when the
+  `httplib2.Http` is constructed.
+- Two more tests (23 in all): the missing package is reported rather than raised, and the
+  notebook checks for it before resolving the file.
+
 ## 1.04 — 2026-12-28
 - **A stalled transfer no longer hangs the cell.** Colab's default Drive transport
   carries no socket timeout — it says so itself: "httplib2 transport does not support

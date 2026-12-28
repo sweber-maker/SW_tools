@@ -255,6 +255,22 @@ class SplitterTests(unittest.TestCase):
             for name in list(blobs):
                 out.writestr(name, blobs[name])
 
+    @unittest.skipIf(openpyxl is None, "openpyxl is not installed")
+    def test_a_missing_xlsxwriter_is_reported_not_raised(self):
+        """Colab does not always ship xlsxwriter; the message must say what to install."""
+        import unittest.mock
+        source = self.excel_file(3)
+        with unittest.mock.patch.dict(sys.modules, {"xlsxwriter": None}):
+            with self.assertRaises(ofs.SplitError) as caught:
+                ofs.split_file(source, self.folder / "x")
+        self.assertIn("xlsxwriter", str(caught.exception))
+
+    def test_the_notebook_checks_xlsxwriter_before_downloading(self):
+        """A 280 MB download must not be wasted on a package that is missing."""
+        cell = self.notebook_cell()
+        self.assertLess(cell.index("_need_xlsxwriter()"), cell.index("_resolve(FILE)"))
+        self.assertIn("pip\", \"install", cell)
+
     # ------------------------------------------------------------------ the notebook
     def notebook_cell(self):
         notebook = json.loads((ROOT / "696K_file_splitter.ipynb").read_text())

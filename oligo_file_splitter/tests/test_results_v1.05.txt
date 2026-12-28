@@ -1,4 +1,6 @@
 test_a_drive_that_stays_rate_limited_ends_in_a_message_not_a_traceback (test_oligo_file_splitter.SplitterTests.test_a_drive_that_stays_rate_limited_ends_in_a_message_not_a_traceback) ... ok
+test_a_missing_xlsxwriter_is_reported_not_raised (test_oligo_file_splitter.SplitterTests.test_a_missing_xlsxwriter_is_reported_not_raised)
+Colab does not always ship xlsxwriter; the message must say what to install. ... ok
 test_a_named_sheet_can_be_chosen (test_oligo_file_splitter.SplitterTests.test_a_named_sheet_can_be_chosen) ... ok
 test_a_rate_limited_drive_is_waited_out_not_reported_as_failure (test_oligo_file_splitter.SplitterTests.test_a_rate_limited_drive_is_waited_out_not_reported_as_failure)
 Colab shares one Drive quota; "rateLimitExceeded" must be retried, not fatal. ... ok
@@ -25,14 +27,15 @@ test_plan_matches_the_original_notebook (test_oligo_file_splitter.SplitterTests.
 test_quoted_multiline_fields_use_the_csv_module_path (test_oligo_file_splitter.SplitterTests.test_quoted_multiline_fields_use_the_csv_module_path) ... ok
 test_split_plan_is_even_complete_and_minimal (test_oligo_file_splitter.SplitterTests.test_split_plan_is_even_complete_and_minimal)
 Fewest files, nothing over the cap, sizes differing by at most one row. ... ok
+test_the_notebook_checks_xlsxwriter_before_downloading (test_oligo_file_splitter.SplitterTests.test_the_notebook_checks_xlsxwriter_before_downloading)
+A 280 MB download must not be wasted on a package that is missing. ... ok
 test_tsv_keeps_its_own_extension (test_oligo_file_splitter.SplitterTests.test_tsv_keeps_its_own_extension) ... ok
 test_without_a_results_tab_the_first_tab_is_split (test_oligo_file_splitter.SplitterTests.test_without_a_results_tab_the_first_tab_is_split) ... ok
 
 ----------------------------------------------------------------------
-Ran 21 tests in 0.336s
+Ran 23 tests in 0.288s
 
 OK
-
 ----------------------------------------------------------------------
 Scale checks (synthetic files; no customer data)
 ----------------------------------------------------------------------

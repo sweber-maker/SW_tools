@@ -18,7 +18,7 @@ from datetime import datetime, timedelta
 from itertools import islice
 from pathlib import Path
 
-VERSION = "1.04"
+VERSION = "1.05"
 MAX_ROWS_PER_FILE = 696_000        # data rows per part; the header does not count
 EXCEL_MAX_DATA_ROWS = 1_048_575    # Excel's row limit minus the header row
 RESULTS_SHEET = "Results"          # a tab with this name is split, whatever else is there
@@ -354,7 +354,10 @@ def split_excel(input_path, out_dir, max_rows=MAX_ROWS_PER_FILE, sheet_name=None
     otherwise the first tab. Every other tab is ignored, and a part holds only the tab
     that was split.
     """
-    import xlsxwriter
+    try:
+        import xlsxwriter
+    except ImportError:
+        raise SplitError("Excel files need the xlsxwriter package: pip install xlsxwriter")
     input_path, out_dir = Path(input_path), Path(out_dir)
     say = progress or (lambda message: None)
     with zipfile.ZipFile(_zip_source(input_path)) as zf:

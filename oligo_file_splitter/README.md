@@ -1,4 +1,4 @@
-# Oligo file splitter · 1.04
+# Oligo file splitter · 1.05
 
 Splits one large CSV or Excel file into evenly sized files, keeping the header row in
 every part. Built for very large oligo lists — hundreds of thousands to millions of rows,
@@ -7,7 +7,7 @@ hundreds of megabytes.
 - **Notebook:** `696K_file_splitter.ipynb` (one cell; the code is hidden behind a form)
 - **Input:** one `.csv`, `.tsv`, `.txt`, `.xlsx` or `.xlsm` file **in Google Drive**
 - **Output:** a new folder `<input stem>_parsed/` **beside the input in Drive**, holding
-  `<input stem>_split_v1.04_part_001_of_00N.<ext>`
+  `<input stem>_split_v1.05_part_001_of_00N.<ext>`
 
 ## How to run
 
@@ -84,7 +84,7 @@ Everything streams, so a 400 MB workbook never sits in memory:
 - parts are written with xlsxwriter in constant-memory mode
 - CSV is split by raw bytes in two passes, without parsing fields
 
-Measured on a 1,500,000-row, 216 MB workbook: see `tests/test_results_v1.04.txt` and the
+Measured on a 1,500,000-row, 216 MB workbook: see `tests/test_results_v1.05.txt` and the
 changelog.
 
 ## Files
@@ -111,7 +111,7 @@ Writes `pool_parsed/` beside the input, the same as the notebook does in Drive.
 python3 -m unittest discover -s tests
 ```
 
-21 tests: the split plan (even, complete, minimal), CSV and Excel round trips, value
+23 tests: the split plan (even, complete, minimal), CSV and Excel round trips, value
 types, tab selection (`Results` winning, the first tab otherwise, an explicit name
 overriding both), shared-string workbooks, and the notebook's Drive cell executed
 against a stubbed Drive API — a link in, parts uploaded into a new `_parsed` folder,

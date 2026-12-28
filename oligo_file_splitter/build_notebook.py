@@ -27,7 +27,11 @@ ROWS_PER_FILE = {ofs.MAX_ROWS_PER_FILE}  # @param {{type:"integer"}}
 SHEET_NAME = ""  # @param {{type:"string"}}
 OUTPUT_FOLDER = ""  # @param {{type:"string"}}
 
-import os, re, shutil, sys, types
+import logging, os, re, shutil, sys, types
+
+# We set the timeout when constructing httplib2.Http, which is exactly what this warning
+# asks for, and it is logged on every single request.
+logging.getLogger("google_auth_httplib2").setLevel(logging.ERROR)
 
 MODULE_SOURCE = r\'\'\'{source}\'\'\'
 
@@ -212,7 +216,34 @@ def _upload(service, path, folder_id):
     return response["id"]
 
 
+def _need_xlsxwriter():
+    """Make sure the Excel writer is here before anything slow happens.
+
+    Colab does not always ship xlsxwriter, and finding that out after a 280 MB
+    download is a waste of several minutes.
+    """
+    try:
+        import xlsxwriter  # noqa: F401
+        return
+    except ImportError:
+        pass
+    print("Installing xlsxwriter...")
+    import subprocess
+    import sys as _sys
+    done = subprocess.run([_sys.executable, "-m", "pip", "install", "-q", "xlsxwriter"],
+                          capture_output=True, text=True)
+    try:
+        import xlsxwriter  # noqa: F401
+    except ImportError:
+        raise Stop("xlsxwriter could not be installed, and Excel files cannot be written "
+                   "without it:\\n" + (done.stderr or done.stdout or "").strip()[-500:]
+                   + "\\nRun  %pip install xlsxwriter  in a cell above, then try again.")
+
+
 def run():
+    if os.path.splitext(FILE.strip().strip('"').strip("'"))[1].lower() not in (".csv", ".tsv",
+                                                                               ".txt"):
+        _need_xlsxwriter()                 # before the download, not after it
     source_path, parent_id = _resolve(FILE)
     name = os.path.basename(source_path)
     folder_name = os.path.splitext(name)[0] + ofs.OUTPUT_FOLDER_SUFFIX

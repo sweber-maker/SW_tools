@@ -1,5 +1,25 @@
 # Oligo file splitter changelog
 
+## 1.06 — 2026-12-28
+- **Uploads no longer die on `RedirectMissingLocation`.** A resumable upload answers
+  `308 Resume Incomplete` after each chunk; httplib2 treats 308 as a redirect and raises
+  on the missing `Location` header, which killed the run after the parts had already
+  been built. Parts now go up over `requests`
+  (`google.auth.transport.requests.AuthorizedSession`), which reports 308 as the
+  ordinary status it is, in 16 MB chunks, resuming from the byte range Drive says it
+  holds.
+- Rate-limit and stall retries cover the upload too: a 403 `rateLimitExceeded`, a 429 or
+  a 5xx **reply** is now raised as retriable and waited out, not only the exceptions
+  googleapiclient chose to raise.
+- Per-chunk progress for each part, and a chunk Drive refuses reports its own status and
+  message instead of a traceback.
+- The Drive-cell test drives the whole chunked protocol — several chunks per part, 308
+  between them — and reassembles each part to check it arrived intact (23 tests).
+
+Confirmed end to end on a 279.5 MB codon-optimisation workbook: downloaded in 7 s, the
+`Results` tab chosen unaided, 1,755,652 data rows split into 585,218 / 585,217 / 585,217
+and written back to Drive.
+
 ## 1.05 — 2026-12-28
 - **The notebook installs `xlsxwriter` if the runtime lacks it.** 1.04 assumed Colab
   ships it; where it does not, a 280 MB download finished and *then* the split died on

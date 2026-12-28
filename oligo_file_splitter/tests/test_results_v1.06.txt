@@ -33,7 +33,7 @@ test_tsv_keeps_its_own_extension (test_oligo_file_splitter.SplitterTests.test_ts
 test_without_a_results_tab_the_first_tab_is_split (test_oligo_file_splitter.SplitterTests.test_without_a_results_tab_the_first_tab_is_split) ... ok
 
 ----------------------------------------------------------------------
-Ran 23 tests in 0.288s
+Ran 23 tests in 0.335s
 
 OK
 ----------------------------------------------------------------------
@@ -49,3 +49,10 @@ Excel  2-tab workbook ("Summary" first, "Results" second), 1,500,000 rows / 216 
 CSV    2,000,000 rows / 163 MB, cap 696,000
        -> 666,667 / 666,667 / 666,666   1 s, peak RSS 0.23 GB
        verified: header in every part, rows contiguous and complete, none duplicated
+
+Real workbook (customer file; not committed, run by the user in Colab)
+----------------------------------------------------------------------
+CH437a codon-optimisation workbook, 279.5 MB, tabs "Summary" + "Results"
+       downloaded from a Drive link in 7 s; "Results" chosen with SHEET_NAME blank
+       1,755,652 data rows -> 585,218 / 585,217 / 585,217
+       parts written back to Drive in <stem>_parsed/ (confirmed by the user on 1.06)

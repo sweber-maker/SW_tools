@@ -18,7 +18,7 @@ from datetime import datetime, timedelta
 from itertools import islice
 from pathlib import Path
 
-VERSION = "1.03"
+VERSION = "1.04"
 MAX_ROWS_PER_FILE = 696_000        # data rows per part; the header does not count
 EXCEL_MAX_DATA_ROWS = 1_048_575    # Excel's row limit minus the header row
 RESULTS_SHEET = "Results"          # a tab with this name is split, whatever else is there

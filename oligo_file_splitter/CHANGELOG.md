@@ -1,5 +1,17 @@
 # Oligo file splitter changelog
 
+## 1.04 — 2026-12-28
+- **A stalled transfer no longer hangs the cell.** Colab's default Drive transport
+  carries no socket timeout — it says so itself: "httplib2 transport does not support
+  per-request timeout" — so a chunk that stops arriving is waited on indefinitely and the
+  run looks busy for ever. The Drive service is now built on an `httplib2.Http` with a
+  120-second timeout, and a timed-out chunk is retried like any other transient failure
+  (`TimeoutError`, `ConnectionError`, `socket.timeout` and SSL errors all count).
+- The download reports MB transferred, seconds elapsed and MB/s, so a slow transfer can
+  be told from a dead one at a glance. Chunks are 16 MB rather than 32 MB, so the figure
+  moves twice as often.
+- One more test (21 in all): a transfer that stalls once must be retried, not waited on.
+
 ## 1.03 — 2026-12-28
 - **A `Results` tab is now split by default.** Codon-optimisation workbooks put a
   `Summary` tab first and the sequences on `Results`; with `SHEET_NAME` blank, 1.02 took

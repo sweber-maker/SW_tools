@@ -1,4 +1,4 @@
-# Oligo file splitter · 1.03
+# Oligo file splitter · 1.04
 
 Splits one large CSV or Excel file into evenly sized files, keeping the header row in
 every part. Built for very large oligo lists — hundreds of thousands to millions of rows,
@@ -7,7 +7,7 @@ hundreds of megabytes.
 - **Notebook:** `696K_file_splitter.ipynb` (one cell; the code is hidden behind a form)
 - **Input:** one `.csv`, `.tsv`, `.txt`, `.xlsx` or `.xlsm` file **in Google Drive**
 - **Output:** a new folder `<input stem>_parsed/` **beside the input in Drive**, holding
-  `<input stem>_split_v1.03_part_001_of_00N.<ext>`
+  `<input stem>_split_v1.04_part_001_of_00N.<ext>`
 
 ## How to run
 
@@ -25,6 +25,12 @@ costs time, not reliability.
 | `ROWS_PER_FILE` | whole number ≥ 1; data rows per part, the header does not count | `696000` |
 | `SHEET_NAME` | Excel only: the worksheet to split; blank = the **`Results`** tab if the workbook has one, otherwise the first tab | blank |
 | `OUTPUT_FOLDER` | a Drive path to write into instead of beside the input; the `<stem>_parsed` folder is created inside it | blank |
+
+The Drive transport is given a **120-second socket timeout**, and the download reports
+MB transferred and MB/s as it goes. Colab's default transport has no timeout at all, so a
+transfer that stalls mid-chunk waits for ever and the cell just sits there looking busy —
+if a run goes quiet for many minutes on an earlier version, that is what happened. A
+stalled chunk now fails and is retried.
 
 If Drive answers `rateLimitExceeded`, the cell waits and tries again (up to five times,
 backing off to about a minute). Colab shares one Drive API project between everyone using
@@ -78,7 +84,7 @@ Everything streams, so a 400 MB workbook never sits in memory:
 - parts are written with xlsxwriter in constant-memory mode
 - CSV is split by raw bytes in two passes, without parsing fields
 
-Measured on a 1,500,000-row, 216 MB workbook: see `tests/test_results_v1.03.txt` and the
+Measured on a 1,500,000-row, 216 MB workbook: see `tests/test_results_v1.04.txt` and the
 changelog.
 
 ## Files
@@ -105,8 +111,9 @@ Writes `pool_parsed/` beside the input, the same as the notebook does in Drive.
 python3 -m unittest discover -s tests
 ```
 
-20 tests: the split plan (even, complete, minimal), CSV and Excel round trips, value
+21 tests: the split plan (even, complete, minimal), CSV and Excel round trips, value
 types, tab selection (`Results` winning, the first tab otherwise, an explicit name
 overriding both), shared-string workbooks, and the notebook's Drive cell executed
 against a stubbed Drive API — a link in, parts uploaded into a new `_parsed` folder,
-including a Drive that refuses twice with `rateLimitExceeded` and one that never relents.
+including a Drive that refuses twice with `rateLimitExceeded`, one that stalls, and one
+that never relents.

@@ -37,15 +37,31 @@ sys.modules["oligo_file_splitter"] = ofs
 
 MOUNT = "/content/drive"
 WORK = "/content"
+TIMEOUT = 120          # seconds; a chunk that stalls this long is retried, not waited on
 LINK = re.compile(r"/d/([A-Za-z0-9_-]{{20,}})|[?&]id=([A-Za-z0-9_-]{{20,}})|^([A-Za-z0-9_-]{{25,}})$")
 
 
 def _service():
-    """The Drive API as the account running this notebook, so private files are fine."""
+    """The Drive API as the account running this notebook, so private files are fine.
+
+    Built on a transport with a socket timeout. Colab's default httplib2 transport has
+    none, so a transfer that stalls mid-chunk waits for ever: the cell looks busy and
+    never finishes. With a timeout the stalled chunk fails, and _try retries it.
+    """
     from google.colab import auth
     auth.authenticate_user()
     from googleapiclient.discovery import build as _build
-    return _build("drive", "v3")
+    try:
+        import google.auth
+        import google_auth_httplib2
+        import httplib2
+        credentials, _ = google.auth.default()
+        transport = google_auth_httplib2.AuthorizedHttp(
+            credentials, http=httplib2.Http(timeout=TIMEOUT))
+        return _build("drive", "v3", http=transport)
+    except ImportError:
+        print("  (no socket timeout available on this runtime)")
+        return _build("drive", "v3")
 
 
 def _mount():
@@ -67,12 +83,19 @@ BUSY = ("ratelimitexceeded", "userratelimitexceeded", "quota exceeded", "backend
         "internalerror", "too many requests")
 
 
+STALLS = (TimeoutError, ConnectionError, BrokenPipeError, OSError)
+
+
 def _busy(exc):
-    """True for Drive's transient refusals: the per-minute quota, 429s and 5xx."""
+    """True for Drive's transient refusals and for a stalled connection."""
     status = getattr(getattr(exc, "resp", None), "status", None)
     if status in (429, 500, 502, 503, 504):
         return True
-    return status == 403 and any(word in str(exc).lower() for word in BUSY)
+    if status == 403 and any(word in str(exc).lower() for word in BUSY):
+        return True
+    import socket
+    import ssl
+    return isinstance(exc, STALLS + (socket.timeout, ssl.SSLError))
 
 
 def _try(call, what, attempts=6):
@@ -91,7 +114,7 @@ def _try(call, what, attempts=6):
             if attempt == attempts - 1 or not _busy(exc):
                 raise
             delay = min(70, 8 * 2 ** attempt) + random.random() * 3
-            print("\\n  Drive is rate-limiting " + what + "; waiting "
+            print("\\n  Drive is busy or stalled on " + what + "; waiting "
                   + str(int(delay)) + "s and trying again "
                   + "(" + str(attempt + 1) + " of " + str(attempts - 1) + ")...")
             time.sleep(delay)
@@ -105,9 +128,9 @@ def _download(service, file_id):
                     "this link")
     except Exception as exc:
         if _busy(exc):
-            raise Stop("Drive kept rate-limiting this link. The quota is shared across "
-                       "Colab and refills every minute, so wait a couple of minutes and "
-                       "click the button again - nothing is wrong with the file.")
+            raise Stop("Drive kept refusing or stalling on this link. Its quota is shared "
+                       "across Colab and refills every minute, so wait a couple of minutes "
+                       "and click the button again - nothing is wrong with the file.")
         raise Stop("Drive would not open that file: " + str(exc)
                    + "\\nCheck the link, or paste the file's path instead, for example "
                      "MyDrive/oligos/CH437b.xlsx")
@@ -115,14 +138,21 @@ def _download(service, file_id):
     size = int(meta.get("size") or 0)
     print("Downloading " + meta["name"] + (" (" + _human(size) + ")" if size else "") + "...")
     request = service.files().get_media(fileId=file_id, supportsAllDrives=True)
+    import time as _time
+    started = _time.time()
     with open(target, "wb") as handle:
-        downloader = MediaIoBaseDownload(handle, request, chunksize=32 * 1024 * 1024)
+        downloader = MediaIoBaseDownload(handle, request, chunksize=16 * 1024 * 1024)
         done = False
         while not done:
             status, done = _try(lambda: downloader.next_chunk(num_retries=4), "the download")
             if status:
-                print("\\r  " + str(int(status.progress() * 100)) + "%", end="")
-    print("\\r  100%")
+                spent = max(1.0, _time.time() - started)
+                print("\\r  " + str(int(status.progress() * 100)) + "%  "
+                      + _human(status.resumable_progress) + " in " + str(int(spent)) + "s  ("
+                      + format(status.resumable_progress / 1e6 / spent, ".1f") + " MB/s)",
+                      end="")
+    print("\\r  100%  " + _human(size) + " in " + str(int(_time.time() - started)) + "s"
+          + " " * 20)
     parents = meta.get("parents") or []
     return target, (parents[0] if parents else None)
 

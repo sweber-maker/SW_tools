@@ -270,7 +270,8 @@ class SplitterTests(unittest.TestCase):
         self.assertIn("MediaFileUpload", cell)       # and the parts are written back
 
     @unittest.skipIf(openpyxl is None, "openpyxl is not installed")
-    def test_notebook_cell_reads_a_link_and_writes_the_parts_back_to_drive(self, refusals=0):
+    def test_notebook_cell_reads_a_link_and_writes_the_parts_back_to_drive(self, refusals=0,
+                                                                            error=None):
         """Run the generated cell against a stubbed Drive: link in, parts in a new folder."""
         source = self.excel_file(10, name="CH437b.xlsx")
         blob = source.read_bytes()
@@ -287,7 +288,7 @@ class SplitterTests(unittest.TestCase):
             """The file's metadata, after however many rate-limit refusals this test wants."""
             drive["meta_calls"] += 1
             if drive["meta_calls"] <= refusals:
-                raise RateLimited()
+                raise (error or RateLimited)()
             return {"name": "CH437b.xlsx", "size": str(len(blob)),
                     "parents": ["parent_folder_id"]}
 
@@ -297,7 +298,8 @@ class SplitterTests(unittest.TestCase):
 
             def next_chunk(self, **kwargs):
                 self.handle.write(self.request["data"])
-                return types.SimpleNamespace(progress=lambda: 1.0), True
+                return types.SimpleNamespace(progress=lambda: 1.0,
+                                             resumable_progress=len(self.request["data"])), True
 
         class Upload:
             def __init__(self, path, resumable=False, chunksize=0):
@@ -312,8 +314,9 @@ class SplitterTests(unittest.TestCase):
                     Path(self.media.path).read_bytes(), self.body["parents"][0])
                 return None, {"id": "file_" + self.body["name"]}
 
-        def build(service, version):
+        def build(service, version, http=None):
             drive["service"] = (service, version)
+            drive["timeout"] = getattr(getattr(http, "http", None), "timeout", None)
             files = types.SimpleNamespace(
                 get=lambda fileId, fields, supportsAllDrives: types.SimpleNamespace(
                     execute=lambda **kw: meta()),
@@ -330,16 +333,26 @@ class SplitterTests(unittest.TestCase):
         colab = types.ModuleType("google.colab")
         colab.auth = types.SimpleNamespace(authenticate_user=lambda: drive.setdefault("auth", True))
         colab.drive = types.SimpleNamespace(mount=lambda point: self.fail("should not mount"))
+        google_auth = types.ModuleType("google.auth")
+        google_auth.default = lambda: ("credentials", "project")
+        httplib2 = types.ModuleType("httplib2")
+        httplib2.Http = lambda timeout=None: types.SimpleNamespace(timeout=timeout)
+        auth_httplib2 = types.ModuleType("google_auth_httplib2")
+        auth_httplib2.AuthorizedHttp = lambda credentials, http=None: types.SimpleNamespace(
+            credentials=credentials, http=http)
         api = types.ModuleType("googleapiclient")
         discovery = types.ModuleType("googleapiclient.discovery")
         discovery.build = build
         http = types.ModuleType("googleapiclient.http")
         http.MediaIoBaseDownload, http.MediaFileUpload = Download, Upload
+        google = types.ModuleType("google")
+        google.colab, google.auth = colab, google_auth
         saved = dict(sys.modules)
-        sys.modules.update({"google": types.ModuleType("google"), "google.colab": colab,
+        sys.modules.update({"google": google, "google.colab": colab,
                             "google.colab.auth": colab.auth, "google.colab.drive": colab.drive,
                             "googleapiclient": api, "googleapiclient.discovery": discovery,
-                            "googleapiclient.http": http})
+                            "googleapiclient.http": http, "google.auth": google_auth,
+                            "httplib2": httplib2, "google_auth_httplib2": auth_httplib2})
         try:
             import contextlib
             import io
@@ -351,12 +364,13 @@ class SplitterTests(unittest.TestCase):
             sys.modules.update(saved)
 
         if refusals and refusals >= 6:          # the cell gives up and explains itself
-            self.assertIn("rate-limiting", printed.getvalue())
+            self.assertIn("refusing or stalling", printed.getvalue())
             self.assertIn("wait a couple of minutes", printed.getvalue())
             self.assertEqual(drive["uploaded"], {})
             return printed.getvalue()
         self.assertTrue(drive.get("auth"))                                   # signed in
         self.assertEqual(drive["service"], ("drive", "v3"))
+        self.assertEqual(drive["timeout"], 120)      # a stalled chunk fails instead of hanging
         self.assertEqual(drive["created"], [{"name": "CH437b_parsed",       # folder beside input
                                              "mimeType": "application/vnd.google-apps.folder",
                                              "parents": ["parent_folder_id"]}])
@@ -381,6 +395,15 @@ class SplitterTests(unittest.TestCase):
             printed = self.test_notebook_cell_reads_a_link_and_writes_the_parts_back_to_drive(
                 refusals=99)
         self.assertNotIn("Traceback", printed)
+
+    @unittest.skipIf(openpyxl is None, "openpyxl is not installed")
+    def test_a_stalled_transfer_is_retried_rather_than_waited_on_for_ever(self):
+        """Colab's default transport has no socket timeout; a stall must not hang the cell."""
+        import unittest.mock
+        with unittest.mock.patch("time.sleep") as slept:
+            self.test_notebook_cell_reads_a_link_and_writes_the_parts_back_to_drive(
+                refusals=1, error=TimeoutError)
+        self.assertEqual(slept.call_count, 1)
 
     @unittest.skipIf(openpyxl is None, "openpyxl is not installed")
     def test_a_rate_limited_drive_is_waited_out_not_reported_as_failure(self):

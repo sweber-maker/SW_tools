@@ -4,6 +4,8 @@ test_a_rate_limited_drive_is_waited_out_not_reported_as_failure (test_oligo_file
 Colab shares one Drive quota; "rateLimitExceeded" must be retried, not fatal. ... ok
 test_a_results_tab_wins_over_the_first_tab (test_oligo_file_splitter.SplitterTests.test_a_results_tab_wins_over_the_first_tab)
 A codon-opt workbook is Summary + Results; Results is what must be split. ... ok
+test_a_stalled_transfer_is_retried_rather_than_waited_on_for_ever (test_oligo_file_splitter.SplitterTests.test_a_stalled_transfer_is_retried_rather_than_waited_on_for_ever)
+Colab's default transport has no socket timeout; a stall must not hang the cell. ... ok
 test_csv_parts_keep_the_header_and_every_row_once (test_oligo_file_splitter.SplitterTests.test_csv_parts_keep_the_header_and_every_row_once) ... ok
 test_csv_without_a_trailing_newline_keeps_its_last_row (test_oligo_file_splitter.SplitterTests.test_csv_without_a_trailing_newline_keeps_its_last_row) ... ok
 test_empty_input_is_refused (test_oligo_file_splitter.SplitterTests.test_empty_input_is_refused) ... ok
@@ -27,7 +29,7 @@ test_tsv_keeps_its_own_extension (test_oligo_file_splitter.SplitterTests.test_ts
 test_without_a_results_tab_the_first_tab_is_split (test_oligo_file_splitter.SplitterTests.test_without_a_results_tab_the_first_tab_is_split) ... ok
 
 ----------------------------------------------------------------------
-Ran 20 tests in 0.331s
+Ran 21 tests in 0.336s
 
 OK
 

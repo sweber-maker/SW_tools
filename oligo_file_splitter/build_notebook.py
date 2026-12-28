@@ -1,4 +1,4 @@
-"""Build Oligo_File_Splitter.ipynb from oligo_file_splitter.py.
+"""Build 696K_file_splitter.ipynb from oligo_file_splitter.py.
 
 Usage: python build_notebook.py
 The module source is embedded in the notebook, so the notebook is self-contained.
@@ -199,7 +199,7 @@ else:
              "source": code.splitlines(keepends=True)},
         ],
     }
-    (HERE / "Oligo_File_Splitter.ipynb").write_text(json.dumps(nb, indent=1, ensure_ascii=False) + "\n")
+    (HERE / "696K_file_splitter.ipynb").write_text(json.dumps(nb, indent=1, ensure_ascii=False) + "\n")
 
 
 if __name__ == "__main__":

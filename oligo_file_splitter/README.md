@@ -4,7 +4,7 @@ Splits one large CSV or Excel file into evenly sized files, keeping the header r
 every part. Built for very large oligo lists — hundreds of thousands to millions of rows,
 hundreds of megabytes.
 
-- **Notebook:** `Oligo_File_Splitter.ipynb` (one cell; the code is hidden behind a form)
+- **Notebook:** `696K_file_splitter.ipynb` (one cell; the code is hidden behind a form)
 - **Input:** one `.csv`, `.tsv`, `.txt`, `.xlsx` or `.xlsm` file **in Google Drive**
 - **Output:** a new folder `<input stem>_parsed/` **beside the input in Drive**, holding
   `<input stem>_split_v1.01_part_001_of_00N.<ext>`
@@ -69,7 +69,7 @@ changelog.
 
 | File | What it is |
 | --- | --- |
-| `Oligo_File_Splitter.ipynb` | the Colab notebook (generated — do not edit by hand) |
+| `696K_file_splitter.ipynb` | the Colab notebook (generated — do not edit by hand) |
 | `oligo_file_splitter.py` | the engine: the split plan, the CSV and Excel splitters |
 | `build_notebook.py` | rebuilds the notebook from the module (`python3 build_notebook.py`) |
 | `tests/` | the test suite and its recorded results |

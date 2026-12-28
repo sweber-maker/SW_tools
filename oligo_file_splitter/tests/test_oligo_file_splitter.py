@@ -228,7 +228,7 @@ class SplitterTests(unittest.TestCase):
 
     # ------------------------------------------------------------------ the notebook
     def notebook_cell(self):
-        notebook = json.loads((ROOT / "Oligo_File_Splitter.ipynb").read_text())
+        notebook = json.loads((ROOT / "696K_file_splitter.ipynb").read_text())
         return "".join(notebook["cells"][1]["source"])
 
     def test_notebook_is_current_and_self_contained(self):

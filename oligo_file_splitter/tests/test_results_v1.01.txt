@@ -19,7 +19,7 @@ Fewest files, nothing over the cap, sizes differing by at most one row. ... ok
 test_tsv_keeps_its_own_extension (test_oligo_file_splitter.SplitterTests.test_tsv_keeps_its_own_extension) ... ok
 
 ----------------------------------------------------------------------
-Ran 16 tests in 0.160s
+Ran 16 tests in 0.138s
 
 OK
 

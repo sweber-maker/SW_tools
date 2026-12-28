@@ -2,6 +2,8 @@ test_a_drive_that_stays_rate_limited_ends_in_a_message_not_a_traceback (test_oli
 test_a_named_sheet_can_be_chosen (test_oligo_file_splitter.SplitterTests.test_a_named_sheet_can_be_chosen) ... ok
 test_a_rate_limited_drive_is_waited_out_not_reported_as_failure (test_oligo_file_splitter.SplitterTests.test_a_rate_limited_drive_is_waited_out_not_reported_as_failure)
 Colab shares one Drive quota; "rateLimitExceeded" must be retried, not fatal. ... ok
+test_a_results_tab_wins_over_the_first_tab (test_oligo_file_splitter.SplitterTests.test_a_results_tab_wins_over_the_first_tab)
+A codon-opt workbook is Summary + Results; Results is what must be split. ... ok
 test_csv_parts_keep_the_header_and_every_row_once (test_oligo_file_splitter.SplitterTests.test_csv_parts_keep_the_header_and_every_row_once) ... ok
 test_csv_without_a_trailing_newline_keeps_its_last_row (test_oligo_file_splitter.SplitterTests.test_csv_without_a_trailing_newline_keeps_its_last_row) ... ok
 test_empty_input_is_refused (test_oligo_file_splitter.SplitterTests.test_empty_input_is_refused) ... ok
@@ -22,19 +24,23 @@ test_quoted_multiline_fields_use_the_csv_module_path (test_oligo_file_splitter.S
 test_split_plan_is_even_complete_and_minimal (test_oligo_file_splitter.SplitterTests.test_split_plan_is_even_complete_and_minimal)
 Fewest files, nothing over the cap, sizes differing by at most one row. ... ok
 test_tsv_keeps_its_own_extension (test_oligo_file_splitter.SplitterTests.test_tsv_keeps_its_own_extension) ... ok
+test_without_a_results_tab_the_first_tab_is_split (test_oligo_file_splitter.SplitterTests.test_without_a_results_tab_the_first_tab_is_split) ... ok
 
 ----------------------------------------------------------------------
-Ran 18 tests in 0.217s
+Ran 20 tests in 0.331s
 
 OK
 
 ----------------------------------------------------------------------
 Scale checks (synthetic files; no customer data)
 ----------------------------------------------------------------------
-Excel  1,500,000 rows / 216 MB / sheet "Results", cap 696,000
+Excel  2-tab workbook ("Summary" first, "Results" second), 1,500,000 rows / 216 MB,
+       SHEET_NAME blank, cap 696,000
+       -> picked the "Results" tab on its own, ignoring "Summary"
        -> 500,000 / 500,000 / 500,000   211 s, peak RSS 0.16 GB, no spool leftovers
        verified against the source: header identical in every part, each part's first row
-       is source row 1 / 500,001 / 1,000,001, 1,500,000 rows total across the parts
+       is source row 1 / 500,001 / 1,000,001, 1,500,000 rows total across the parts,
+       and each part holds the "Results" tab alone
 CSV    2,000,000 rows / 163 MB, cap 696,000
        -> 666,667 / 666,667 / 666,666   1 s, peak RSS 0.23 GB
        verified: header in every part, rows contiguous and complete, none duplicated

@@ -18,9 +18,10 @@ from datetime import datetime, timedelta
 from itertools import islice
 from pathlib import Path
 
-VERSION = "1.02"
+VERSION = "1.03"
 MAX_ROWS_PER_FILE = 696_000        # data rows per part; the header does not count
 EXCEL_MAX_DATA_ROWS = 1_048_575    # Excel's row limit minus the header row
+RESULTS_SHEET = "Results"          # a tab with this name is split, whatever else is there
 CSV_SUFFIXES = {".csv", ".tsv", ".txt"}
 EXCEL_SUFFIXES = {".xlsx", ".xlsm"}
 CHUNK = 16 * 1024 * 1024           # 16 MB
@@ -347,7 +348,12 @@ _XLSX_OPTIONS = {
 
 def split_excel(input_path, out_dir, max_rows=MAX_ROWS_PER_FILE, sheet_name=None,
                 spool_dir=None, progress=None):
-    """Split one worksheet of a workbook. Two streaming passes, so size costs time only."""
+    """Split one worksheet of a workbook. Two streaming passes, so size costs time only.
+
+    With no ``sheet_name``, a tab called "Results" is chosen if the workbook has one,
+    otherwise the first tab. Every other tab is ignored, and a part holds only the tab
+    that was split.
+    """
     import xlsxwriter
     input_path, out_dir = Path(input_path), Path(out_dir)
     say = progress or (lambda message: None)
@@ -355,15 +361,22 @@ def split_excel(input_path, out_dir, max_rows=MAX_ROWS_PER_FILE, sheet_name=None
         sheets = _sheet_paths(zf)
         if not sheets:
             raise SplitError("That workbook has no worksheets.")
-        if sheet_name is None:
-            title = next(iter(sheets))
-        else:
-            match = [name for name in sheets if name.strip().lower() == str(sheet_name).strip().lower()]
-            if not match:
+        def find(wanted):
+            wanted = str(wanted).strip().lower()
+            return next((name for name in sheets if name.strip().lower() == wanted), None)
+
+        if sheet_name is not None:
+            title = find(sheet_name)
+            if title is None:
                 raise SplitError(f"Sheet {sheet_name!r} not found. Sheets: {list(sheets)}")
-            title = match[0]
+        else:
+            # A codon-optimisation workbook carries its sequences on a "Results" tab and a
+            # header count on "Summary"; the Results tab is what anyone means to split.
+            title = find(RESULTS_SHEET) or next(iter(sheets))
         if len(sheets) > 1:
-            say(f"Using sheet {title!r} (the workbook has {len(sheets)} sheets).")
+            others = [name for name in sheets if name != title]
+            say(f"Splitting the {title!r} tab; ignoring {', '.join(repr(n) for n in others)}. "
+                f"Each part holds the {title!r} tab only.")
         path = sheets[title]
 
         say("Counting rows...")
@@ -436,7 +449,8 @@ def main(argv=None):
     ap.add_argument("inputs", nargs="+")
     ap.add_argument("-o", "--out", default=None, help="output folder (default <stem>_parsed)")
     ap.add_argument("-n", "--rows", type=int, default=MAX_ROWS_PER_FILE)
-    ap.add_argument("--sheet", default=None)
+    ap.add_argument("--sheet", default=None,
+                    help=f"worksheet to split (default: {RESULTS_SHEET!r} if present, else the first)")
     args = ap.parse_args(argv)
     status = 0
     for name in args.inputs:

@@ -1,4 +1,4 @@
-# Oligo file splitter · 1.02
+# Oligo file splitter · 1.03
 
 Splits one large CSV or Excel file into evenly sized files, keeping the header row in
 every part. Built for very large oligo lists — hundreds of thousands to millions of rows,
@@ -7,7 +7,7 @@ hundreds of megabytes.
 - **Notebook:** `696K_file_splitter.ipynb` (one cell; the code is hidden behind a form)
 - **Input:** one `.csv`, `.tsv`, `.txt`, `.xlsx` or `.xlsm` file **in Google Drive**
 - **Output:** a new folder `<input stem>_parsed/` **beside the input in Drive**, holding
-  `<input stem>_split_v1.02_part_001_of_00N.<ext>`
+  `<input stem>_split_v1.03_part_001_of_00N.<ext>`
 
 ## How to run
 
@@ -23,7 +23,7 @@ costs time, not reliability.
 | --- | --- | --- |
 | `FILE` | a Drive sharing link (`https://drive.google.com/file/d/…`), a Drive path (`MyDrive/oligos/CH437b.xlsx`), a bare file id, or a path on the runtime | — |
 | `ROWS_PER_FILE` | whole number ≥ 1; data rows per part, the header does not count | `696000` |
-| `SHEET_NAME` | Excel only: the worksheet to split; blank = the first sheet | blank |
+| `SHEET_NAME` | Excel only: the worksheet to split; blank = the **`Results`** tab if the workbook has one, otherwise the first tab | blank |
 | `OUTPUT_FOLDER` | a Drive path to write into instead of beside the input; the `<stem>_parsed` folder is created inside it | blank |
 
 If Drive answers `rateLimitExceeded`, the cell waits and tries again (up to five times,
@@ -50,6 +50,16 @@ Unchanged from the original notebook, so a file splits the way it always did:
 Excel parts are capped at 1,048,575 data rows whatever `ROWS_PER_FILE` says, because that
 is Excel's own row limit.
 
+## Which tab is split
+
+A codon-optimisation workbook has a `Summary` tab first and the sequences on a `Results`
+tab. Leave `SHEET_NAME` blank and the splitter takes **`Results`** whenever the workbook
+has a tab by that name, whatever position it is in; otherwise it takes the first tab.
+Type a name into `SHEET_NAME` to override that.
+
+Every other tab is ignored, and each output part holds only the tab that was split — so
+no `Summary` sheet rides along in the parts.
+
 ## What is preserved, and what is not
 
 CSV in gives CSV out, byte for byte apart from the split. Excel parts keep the cell
@@ -68,7 +78,7 @@ Everything streams, so a 400 MB workbook never sits in memory:
 - parts are written with xlsxwriter in constant-memory mode
 - CSV is split by raw bytes in two passes, without parsing fields
 
-Measured on a 1,500,000-row, 216 MB workbook: see `tests/test_results_v1.02.txt` and the
+Measured on a 1,500,000-row, 216 MB workbook: see `tests/test_results_v1.03.txt` and the
 changelog.
 
 ## Files
@@ -95,7 +105,8 @@ Writes `pool_parsed/` beside the input, the same as the notebook does in Drive.
 python3 -m unittest discover -s tests
 ```
 
-18 tests: the split plan (even, complete, minimal), CSV and Excel round trips, value
-types, sheet selection, shared-string workbooks, and the notebook's Drive cell executed
+20 tests: the split plan (even, complete, minimal), CSV and Excel round trips, value
+types, tab selection (`Results` winning, the first tab otherwise, an explicit name
+overriding both), shared-string workbooks, and the notebook's Drive cell executed
 against a stubbed Drive API — a link in, parts uploaded into a new `_parsed` folder,
 including a Drive that refuses twice with `rateLimitExceeded` and one that never relents.

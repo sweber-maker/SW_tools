@@ -168,10 +168,29 @@ class SplitterTests(unittest.TestCase):
         self.assertEqual(str(first[3])[:10], "2026-01-01")  # a date, not a serial number
 
     @unittest.skipIf(openpyxl is None, "openpyxl is not installed")
+    def test_a_results_tab_wins_over_the_first_tab(self):
+        """A codon-opt workbook is Summary + Results; Results is what must be split."""
+        source = self.excel_file(10, sheets=("Summary", "Results"))
+        result = ofs.split_file(source, self.folder / "r", max_rows=4)
+        self.assertEqual(result["sheet"], "Results")
+        for path in result["files"]:
+            book = openpyxl.load_workbook(path)
+            self.assertEqual(book.sheetnames, ["Results"])   # no Summary in the output
+        messages = []
+        ofs.split_file(source, self.folder / "r2", max_rows=100, progress=messages.append)
+        self.assertIn("ignoring 'Summary'", " ".join(messages))
+
+    @unittest.skipIf(openpyxl is None, "openpyxl is not installed")
+    def test_without_a_results_tab_the_first_tab_is_split(self):
+        source = self.excel_file(10, sheets=("Plate 1", "Plate 2"))
+        self.assertEqual(ofs.split_file(source, self.folder / "p", max_rows=100)["sheet"],
+                         "Plate 1")
+
+    @unittest.skipIf(openpyxl is None, "openpyxl is not installed")
     def test_a_named_sheet_can_be_chosen(self):
         source = self.excel_file(10, sheets=("Summary", "Results"))
-        default = ofs.split_file(source, self.folder / "a", max_rows=100)
-        self.assertEqual(default["sheet"], "Summary")       # the first sheet
+        default = ofs.split_file(source, self.folder / "a", max_rows=100, sheet_name="Summary")
+        self.assertEqual(default["sheet"], "Summary")       # named explicitly, so it wins
         chosen = ofs.split_file(source, self.folder / "b", max_rows=100, sheet_name="results")
         self.assertEqual(chosen["sheet"], "Results")        # by name, case-insensitively
         self.assertEqual(openpyxl.load_workbook(chosen["files"][0]).active.title, "Results")

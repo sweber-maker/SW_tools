@@ -1,5 +1,16 @@
 # Oligo file splitter changelog
 
+## 1.03 — 2026-12-28
+- **A `Results` tab is now split by default.** Codon-optimisation workbooks put a
+  `Summary` tab first and the sequences on `Results`; with `SHEET_NAME` blank, 1.02 took
+  the first tab and split the three-row summary. The splitter now takes a tab named
+  `Results` whenever the workbook has one, whatever position it sits in, and falls back
+  to the first tab otherwise. Typing a name into `SHEET_NAME` still overrides it.
+- The run says which tab it is splitting and which it is ignoring, so the choice is never
+  silent. Each part holds only the tab that was split; no other tab reaches the output.
+- Two more tests (20 in all): `Results` beating a first `Summary` tab (and no `Summary`
+  sheet in the parts), and the first tab still being used when there is no `Results`.
+
 ## 1.02 — 2026-12-28
 - **Drive rate limits no longer end the run.** Colab shares one Drive API project between
   all its users, so a busy minute answers `403 rateLimitExceeded`; 1.01 treated that as a

@@ -1,5 +1,20 @@
 # Oligo file splitter changelog
 
+## 1.02 — 2026-12-28
+- **Drive rate limits no longer end the run.** Colab shares one Drive API project between
+  all its users, so a busy minute answers `403 rateLimitExceeded`; 1.01 treated that as a
+  dead end. Every Drive call - the metadata read, each download chunk, the folder lookup
+  and create, each upload chunk - now retries with a growing wait (about 8 s, then 16, 32,
+  64, up to five times), which is well past the minute the quota takes to refill.
+- If Drive is still refusing after that, the cell prints one sentence saying the quota is
+  shared and to try again in a couple of minutes, instead of failing.
+- **No more tracebacks in the output.** Anything you can act on - an empty `FILE`, a file
+  Drive will not open, a path that does not exist, a workbook with no data rows, running
+  out of memory - is now printed as a message. A raised error inside a Colab form cell
+  buried the useful line under several screens of IPython traceback.
+- Two more tests (18 in all): a Drive that refuses twice and then succeeds must still
+  produce the parts, and one that never relents must end in a message, not a traceback.
+
 ## 1.01 — 2026-12-28
 First versioned release, from the unversioned `696K_oligo_list_file_splitter_fast`
 notebook (kept in `originals/`).

@@ -1,4 +1,7 @@
+test_a_drive_that_stays_rate_limited_ends_in_a_message_not_a_traceback (test_oligo_file_splitter.SplitterTests.test_a_drive_that_stays_rate_limited_ends_in_a_message_not_a_traceback) ... ok
 test_a_named_sheet_can_be_chosen (test_oligo_file_splitter.SplitterTests.test_a_named_sheet_can_be_chosen) ... ok
+test_a_rate_limited_drive_is_waited_out_not_reported_as_failure (test_oligo_file_splitter.SplitterTests.test_a_rate_limited_drive_is_waited_out_not_reported_as_failure)
+Colab shares one Drive quota; "rateLimitExceeded" must be retried, not fatal. ... ok
 test_csv_parts_keep_the_header_and_every_row_once (test_oligo_file_splitter.SplitterTests.test_csv_parts_keep_the_header_and_every_row_once) ... ok
 test_csv_without_a_trailing_newline_keeps_its_last_row (test_oligo_file_splitter.SplitterTests.test_csv_without_a_trailing_newline_keeps_its_last_row) ... ok
 test_empty_input_is_refused (test_oligo_file_splitter.SplitterTests.test_empty_input_is_refused) ... ok
@@ -7,7 +10,9 @@ test_excel_parts_keep_the_header_values_and_order (test_oligo_file_splitter.Spli
 test_excel_with_a_shared_string_table_reads_the_same (test_oligo_file_splitter.SplitterTests.test_excel_with_a_shared_string_table_reads_the_same)
 Excel-saved workbooks use sharedStrings.xml; the spooled reader must handle it. ... ok
 test_notebook_cell_reads_a_link_and_writes_the_parts_back_to_drive (test_oligo_file_splitter.SplitterTests.test_notebook_cell_reads_a_link_and_writes_the_parts_back_to_drive)
-Run the generated cell against a stubbed Drive: link in, parts in a new folder. ... ok
+Run the generated cell against a stubbed Drive: link in, parts in a new folder. ... /usr/local/lib/python3.13/unittest/case.py:707: DeprecationWarning: It is deprecated to return a value that is not None from a test case (<bound method SplitterTests.test_notebook_cell_reads_a_link_and_writes_the_parts_back_to_drive of <test_oligo_file_splitter.SplitterTests testMethod=test_notebook_cell_reads_a_link_and_writes_the_parts_back_to_drive>>)
+  return self.run(*args, **kwds)
+ok
 test_notebook_is_current_and_self_contained (test_oligo_file_splitter.SplitterTests.test_notebook_is_current_and_self_contained) ... ok
 test_old_xls_is_refused_with_advice (test_oligo_file_splitter.SplitterTests.test_old_xls_is_refused_with_advice) ... ok
 test_output_folder_sits_beside_the_input (test_oligo_file_splitter.SplitterTests.test_output_folder_sits_beside_the_input) ... ok
@@ -19,7 +24,7 @@ Fewest files, nothing over the cap, sizes differing by at most one row. ... ok
 test_tsv_keeps_its_own_extension (test_oligo_file_splitter.SplitterTests.test_tsv_keeps_its_own_extension) ... ok
 
 ----------------------------------------------------------------------
-Ran 16 tests in 0.138s
+Ran 18 tests in 0.217s
 
 OK
 

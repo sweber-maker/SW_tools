@@ -22,6 +22,16 @@ except ImportError:                 # pragma: no cover
     openpyxl = None
 
 
+class RateLimited(Exception):
+    """What the Drive API raises when Colab's shared per-minute quota is spent."""
+
+    resp = types.SimpleNamespace(status=403)
+
+    def __str__(self):
+        return ('<HttpError 403 ... returned "Quota exceeded for quota metric \'Queries\'">'
+                " reason: rateLimitExceeded")
+
+
 class SplitterTests(unittest.TestCase):
     def setUp(self):
         self.folder = Path(tempfile.mkdtemp())
@@ -241,7 +251,7 @@ class SplitterTests(unittest.TestCase):
         self.assertIn("MediaFileUpload", cell)       # and the parts are written back
 
     @unittest.skipIf(openpyxl is None, "openpyxl is not installed")
-    def test_notebook_cell_reads_a_link_and_writes_the_parts_back_to_drive(self):
+    def test_notebook_cell_reads_a_link_and_writes_the_parts_back_to_drive(self, refusals=0):
         """Run the generated cell against a stubbed Drive: link in, parts in a new folder."""
         source = self.excel_file(10, name="CH437b.xlsx")
         blob = source.read_bytes()
@@ -252,13 +262,21 @@ class SplitterTests(unittest.TestCase):
                          'FILE = "https://drive.google.com/file/d/1kkrmMTRMH3ogp_hg_ECiIxKL/view"')
                 .replace("ROWS_PER_FILE = 696000", "ROWS_PER_FILE = 4")
                 .replace('WORK = "/content"', f"WORK = {str(work)!r}"))
-        drive = {"created": [], "uploaded": {}}
+        drive = {"created": [], "uploaded": {}, "meta_calls": 0}
+
+        def meta():
+            """The file's metadata, after however many rate-limit refusals this test wants."""
+            drive["meta_calls"] += 1
+            if drive["meta_calls"] <= refusals:
+                raise RateLimited()
+            return {"name": "CH437b.xlsx", "size": str(len(blob)),
+                    "parents": ["parent_folder_id"]}
 
         class Download:
             def __init__(self, handle, request, chunksize=0):
                 self.handle, self.request = handle, request
 
-            def next_chunk(self):
+            def next_chunk(self, **kwargs):
                 self.handle.write(self.request["data"])
                 return types.SimpleNamespace(progress=lambda: 1.0), True
 
@@ -270,7 +288,7 @@ class SplitterTests(unittest.TestCase):
             def __init__(self, body, media):
                 self.body, self.media = body, media
 
-            def next_chunk(self):
+            def next_chunk(self, **kwargs):
                 drive["uploaded"][self.body["name"]] = (
                     Path(self.media.path).read_bytes(), self.body["parents"][0])
                 return None, {"id": "file_" + self.body["name"]}
@@ -279,16 +297,15 @@ class SplitterTests(unittest.TestCase):
             drive["service"] = (service, version)
             files = types.SimpleNamespace(
                 get=lambda fileId, fields, supportsAllDrives: types.SimpleNamespace(
-                    execute=lambda: {"name": "CH437b.xlsx", "size": str(len(blob)),
-                                     "parents": ["parent_folder_id"]}),
+                    execute=lambda **kw: meta()),
                 get_media=lambda fileId, supportsAllDrives: {"data": blob},
                 list=lambda q, fields, pageSize, supportsAllDrives, includeItemsFromAllDrives:
-                    types.SimpleNamespace(execute=lambda: {"files": []}),
+                    types.SimpleNamespace(execute=lambda **kw: {"files": []}),
                 create=lambda body, fields=None, media_body=None, supportsAllDrives=False: (
                     Request(body, media_body) if media_body is not None
                     else types.SimpleNamespace(
-                        execute=lambda: (drive["created"].append(body),
-                                         {"id": "new_folder_id"})[1])))
+                        execute=lambda **kw: (drive["created"].append(body),
+                                              {"id": "new_folder_id"})[1])))
             return types.SimpleNamespace(files=lambda: files)
 
         colab = types.ModuleType("google.colab")
@@ -314,6 +331,11 @@ class SplitterTests(unittest.TestCase):
             sys.modules.clear()
             sys.modules.update(saved)
 
+        if refusals and refusals >= 6:          # the cell gives up and explains itself
+            self.assertIn("rate-limiting", printed.getvalue())
+            self.assertIn("wait a couple of minutes", printed.getvalue())
+            self.assertEqual(drive["uploaded"], {})
+            return printed.getvalue()
         self.assertTrue(drive.get("auth"))                                   # signed in
         self.assertEqual(drive["service"], ("drive", "v3"))
         self.assertEqual(drive["created"], [{"name": "CH437b_parsed",       # folder beside input
@@ -330,6 +352,26 @@ class SplitterTests(unittest.TestCase):
             self.assertGreater(len(rows), 1)
         self.assertEqual(list(work.glob("*_parsed")), [])        # scratch copies cleaned up
         self.assertIn("drive.google.com/drive/folders/new_folder_id", printed.getvalue())
+        return printed.getvalue()
+
+
+    @unittest.skipIf(openpyxl is None, "openpyxl is not installed")
+    def test_a_drive_that_stays_rate_limited_ends_in_a_message_not_a_traceback(self):
+        import unittest.mock
+        with unittest.mock.patch("time.sleep"):
+            printed = self.test_notebook_cell_reads_a_link_and_writes_the_parts_back_to_drive(
+                refusals=99)
+        self.assertNotIn("Traceback", printed)
+
+    @unittest.skipIf(openpyxl is None, "openpyxl is not installed")
+    def test_a_rate_limited_drive_is_waited_out_not_reported_as_failure(self):
+        """Colab shares one Drive quota; "rateLimitExceeded" must be retried, not fatal."""
+        import unittest.mock
+        with unittest.mock.patch("time.sleep") as slept:
+            self.test_notebook_cell_reads_a_link_and_writes_the_parts_back_to_drive(refusals=2)
+        self.assertEqual(slept.call_count, 2)               # waited twice, then succeeded
+        self.assertGreater(slept.call_args_list[1][0][0],   # and waited longer the second time
+                           slept.call_args_list[0][0][0])
 
 
 if __name__ == "__main__":

@@ -59,15 +59,58 @@ def _human(size):
     return format(size / 1e6, ".1f") + " MB" if size >= 1e6 else format(size / 1e3, ".0f") + " KB"
 
 
+class Stop(Exception):
+    """Something the user can act on; reported as a message, not a traceback."""
+
+
+BUSY = ("ratelimitexceeded", "userratelimitexceeded", "quota exceeded", "backenderror",
+        "internalerror", "too many requests")
+
+
+def _busy(exc):
+    """True for Drive's transient refusals: the per-minute quota, 429s and 5xx."""
+    status = getattr(getattr(exc, "resp", None), "status", None)
+    if status in (429, 500, 502, 503, 504):
+        return True
+    return status == 403 and any(word in str(exc).lower() for word in BUSY)
+
+
+def _try(call, what, attempts=6):
+    """Run a Drive call, waiting out the per-minute quota rather than giving up.
+
+    Colab shares one Drive API project between everyone using it, so
+    "rateLimitExceeded" says the minute is busy, not that anything is wrong with
+    the file or the account. The quota refills every minute, so backing off clears it.
+    """
+    import random
+    import time
+    for attempt in range(attempts):
+        try:
+            return call()
+        except Exception as exc:
+            if attempt == attempts - 1 or not _busy(exc):
+                raise
+            delay = min(70, 8 * 2 ** attempt) + random.random() * 3
+            print("\\n  Drive is rate-limiting " + what + "; waiting "
+                  + str(int(delay)) + "s and trying again "
+                  + "(" + str(attempt + 1) + " of " + str(attempts - 1) + ")...")
+            time.sleep(delay)
+
+
 def _download(service, file_id):
     from googleapiclient.http import MediaIoBaseDownload
     try:
-        meta = service.files().get(fileId=file_id, fields="name,size,parents",
-                                   supportsAllDrives=True).execute()
+        meta = _try(lambda: service.files().get(fileId=file_id, fields="name,size,parents",
+                                                supportsAllDrives=True).execute(num_retries=4),
+                    "this link")
     except Exception as exc:
-        raise SystemExit("Drive would not open that file: " + str(exc)
-                         + "\\nCheck the link, or paste the file's path instead, for example "
-                           "MyDrive/oligos/CH437b.xlsx")
+        if _busy(exc):
+            raise Stop("Drive kept rate-limiting this link. The quota is shared across "
+                       "Colab and refills every minute, so wait a couple of minutes and "
+                       "click the button again - nothing is wrong with the file.")
+        raise Stop("Drive would not open that file: " + str(exc)
+                   + "\\nCheck the link, or paste the file's path instead, for example "
+                     "MyDrive/oligos/CH437b.xlsx")
     target = os.path.join(WORK, meta["name"])
     size = int(meta.get("size") or 0)
     print("Downloading " + meta["name"] + (" (" + _human(size) + ")" if size else "") + "...")
@@ -76,7 +119,7 @@ def _download(service, file_id):
         downloader = MediaIoBaseDownload(handle, request, chunksize=32 * 1024 * 1024)
         done = False
         while not done:
-            status, done = downloader.next_chunk()
+            status, done = _try(lambda: downloader.next_chunk(num_retries=4), "the download")
             if status:
                 print("\\r  " + str(int(status.progress() * 100)) + "%", end="")
     print("\\r  100%")
@@ -88,7 +131,7 @@ def _resolve(text):
     """A Drive link, id or path -> (local path, Drive parent folder id or None)."""
     text = text.strip().strip('"').strip("'")
     if not text:
-        raise SystemExit("Paste the file's Drive link, id or path into FILE, then run again.")
+        raise Stop("Paste the file's Drive link, id or path into FILE, then run again.")
     link = LINK.search(text)
     if link:
         return _download(_service(), link.group(1) or link.group(2) or link.group(3))
@@ -99,7 +142,7 @@ def _resolve(text):
         path = os.path.join(my_drive, candidate.lstrip("/"))
         if os.path.exists(path):
             return path, None
-    raise SystemExit("No such file: " + text + "\\nUse the path as Drive shows it, for example "
+    raise Stop("No such file: " + text + "\\nUse the path as Drive shows it, for example "
                      "MyDrive/oligos/CH437b.xlsx")
 
 
@@ -108,14 +151,18 @@ def _drive_folder(service, name, parent_id):
     safe = name.replace("'", "\\\\'")
     query = ("mimeType='application/vnd.google-apps.folder' and trashed=false and name='"
              + safe + "' and '" + parent_id + "' in parents")
-    found = service.files().list(q=query, fields="files(id)", pageSize=1,
-                                 supportsAllDrives=True,
-                                 includeItemsFromAllDrives=True).execute().get("files")
+    found = _try(lambda: service.files().list(q=query, fields="files(id)", pageSize=1,
+                                              supportsAllDrives=True,
+                                              includeItemsFromAllDrives=True
+                                              ).execute(num_retries=4),
+                 "the output folder").get("files")
     if found:
         return found[0]["id"]
     body = {{"name": name, "mimeType": "application/vnd.google-apps.folder",
             "parents": [parent_id]}}
-    return service.files().create(body=body, fields="id", supportsAllDrives=True).execute()["id"]
+    return _try(lambda: service.files().create(body=body, fields="id", supportsAllDrives=True
+                                               ).execute(num_retries=4),
+                "the output folder")["id"]
 
 
 def _upload(service, path, folder_id):
@@ -126,7 +173,8 @@ def _upload(service, path, folder_id):
                                      media_body=media, fields="id", supportsAllDrives=True)
     response = None
     while response is None:
-        status, response = request.next_chunk()
+        status, response = _try(lambda: request.next_chunk(num_retries=4),
+                                "the upload")
         if status:
             print("\\r  " + os.path.basename(path) + " " + str(int(status.progress() * 100)) + "%",
                   end="")
@@ -134,28 +182,31 @@ def _upload(service, path, folder_id):
     return response["id"]
 
 
-source_path, parent_id = _resolve(FILE)
-name = os.path.basename(source_path)
-folder_name = os.path.splitext(name)[0] + ofs.OUTPUT_FOLDER_SUFFIX
+def run():
+    source_path, parent_id = _resolve(FILE)
+    name = os.path.basename(source_path)
+    folder_name = os.path.splitext(name)[0] + ofs.OUTPUT_FOLDER_SUFFIX
 
-if OUTPUT_FOLDER.strip():
-    destination = OUTPUT_FOLDER.strip()
-    if not (os.path.isabs(destination) or destination.startswith(MOUNT)):
-        destination = os.path.join(_mount(), re.sub(r"^/?(My ?Drive/)?", "", destination))
-    local_out, upload_to = os.path.join(destination, folder_name), None
-elif source_path.startswith(MOUNT):                       # read from a mounted Drive folder
-    local_out, upload_to = os.path.join(os.path.dirname(source_path), folder_name), None
-elif parent_id:                                           # came from a link: write back beside it
-    local_out, upload_to = os.path.join(WORK, folder_name), parent_id
-else:
-    local_out, upload_to = os.path.join(WORK, folder_name), None
+    if OUTPUT_FOLDER.strip():
+        destination = OUTPUT_FOLDER.strip()
+        if not (os.path.isabs(destination) or destination.startswith(MOUNT)):
+            destination = os.path.join(_mount(), re.sub(r"^/?(My ?Drive/)?", "", destination))
+        local_out, upload_to = os.path.join(destination, folder_name), None
+    elif source_path.startswith(MOUNT):                   # read from a mounted Drive folder
+        local_out, upload_to = os.path.join(os.path.dirname(source_path), folder_name), None
+    elif parent_id:                                       # came from a link: write back beside it
+        local_out, upload_to = os.path.join(WORK, folder_name), parent_id
+    else:
+        local_out, upload_to = os.path.join(WORK, folder_name), None
 
-result = ofs.split_file(source_path, local_out, int(ROWS_PER_FILE),
-                        SHEET_NAME.strip() or None, spool_dir=WORK, progress=print)
-print()
-print(ofs.summary(result))
+    result = ofs.split_file(source_path, local_out, int(ROWS_PER_FILE),
+                            SHEET_NAME.strip() or None, spool_dir=WORK, progress=print)
+    print()
+    print(ofs.summary(result))
 
-if upload_to:
+    if not upload_to:
+        print("\\nDone: " + local_out)
+        return
     service = _service()
     folder_id = _drive_folder(service, folder_name, upload_to)
     print("\\nUploading " + str(len(result["files"])) + " file(s) to Drive folder "
@@ -165,8 +216,19 @@ if upload_to:
         os.remove(path)
     shutil.rmtree(local_out, ignore_errors=True)
     print("\\nDone: https://drive.google.com/drive/folders/" + folder_id)
-else:
-    print("\\nDone: " + local_out)
+
+
+# Report anything the user can act on as a message. A raised error inside a Colab form
+# cell buries it under several screens of traceback.
+try:
+    run()
+except Stop as stop:
+    print("\\n" + str(stop))
+except ofs.SplitError as problem:
+    print("\\nCould not split that file: " + str(problem))
+except MemoryError:
+    print("\\nThe runtime ran out of memory. Reconnect it (Runtime > Restart), and if the "
+          "file is unusually wide, try a high-RAM runtime.")
 '''
 
     nb = {

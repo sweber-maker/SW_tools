@@ -283,7 +283,8 @@ class SplitterTests(unittest.TestCase):
         self.assertIn(module, cell)                  # the notebook ships this exact module
         self.assertIn("authenticate_user", cell)     # Drive is read as the signed-in user,
         self.assertIn("get_media", cell)             # through the API, so private files work
-        self.assertIn("MediaFileUpload", cell)       # and the parts are written back
+        self.assertIn("AuthorizedSession", cell)     # and written back over requests, because
+        self.assertIn("308", cell)                   # httplib2 mistakes 308 for a redirect
 
     @unittest.skipIf(openpyxl is None, "openpyxl is not installed")
     def test_notebook_cell_reads_a_link_and_writes_the_parts_back_to_drive(self, refusals=0,
@@ -297,8 +298,10 @@ class SplitterTests(unittest.TestCase):
                 .replace('FILE = ""',
                          'FILE = "https://drive.google.com/file/d/1kkrmMTRMH3ogp_hg_ECiIxKL/view"')
                 .replace("ROWS_PER_FILE = 696000", "ROWS_PER_FILE = 4")
-                .replace('WORK = "/content"', f"WORK = {str(work)!r}"))
-        drive = {"created": [], "uploaded": {}, "meta_calls": 0}
+                .replace('WORK = "/content"', f"WORK = {str(work)!r}")
+                .replace("UPLOAD_CHUNK = 16 * 1024 * 1024",   # force several chunks per part,
+                         "UPLOAD_CHUNK = 2048"))               # so the 308 path is exercised
+        drive = {"created": [], "uploaded": {}, "meta_calls": 0, "timeouts": []}
 
         def meta():
             """The file's metadata, after however many rate-limit refusals this test wants."""
@@ -317,18 +320,34 @@ class SplitterTests(unittest.TestCase):
                 return types.SimpleNamespace(progress=lambda: 1.0,
                                              resumable_progress=len(self.request["data"])), True
 
-        class Upload:
-            def __init__(self, path, resumable=False, chunksize=0):
-                self.path = path
+        class Session:
+            """Drive's resumable upload, in chunks, the way requests sees it."""
 
-        class Request:
-            def __init__(self, body, media):
-                self.body, self.media = body, media
+            def __init__(self, credentials):
+                drive["upload_credentials"] = credentials
+                self.pending = {}
 
-            def next_chunk(self, **kwargs):
-                drive["uploaded"][self.body["name"]] = (
-                    Path(self.media.path).read_bytes(), self.body["parents"][0])
-                return None, {"id": "file_" + self.body["name"]}
+            def request(self, method, url, timeout=None, json=None, data=None, headers=None):
+                if method == "POST":                      # start an upload session
+                    key = "session_" + json["name"]
+                    self.pending[key] = [json, bytearray()]
+                    drive["timeouts"].append(timeout)
+                    return types.SimpleNamespace(status_code=200, headers={"Location": key},
+                                                 text="")
+                body, buffer = self.pending[url]          # a chunk, by byte range
+                span, total = headers["Content-Range"].split()[1].split("/")
+                start = int(span.split("-")[0])
+                buffer[start:start + len(data)] = data
+                drive["chunks"] = drive.get("chunks", 0) + 1
+                if len(buffer) < int(total):
+                    drive["resumed"] = drive.get("resumed", 0) + 1
+                    return types.SimpleNamespace(
+                        status_code=308, headers={"Range": "bytes=0-" + str(len(buffer) - 1)},
+                        text="")
+                drive["uploaded"][body["name"]] = (bytes(buffer), body["parents"][0])
+                return types.SimpleNamespace(
+                    status_code=200, headers={}, text="",
+                    json=lambda: {"id": "file_" + body["name"]})
 
         def build(service, version, http=None):
             drive["service"] = (service, version)
@@ -339,11 +358,10 @@ class SplitterTests(unittest.TestCase):
                 get_media=lambda fileId, supportsAllDrives: {"data": blob},
                 list=lambda q, fields, pageSize, supportsAllDrives, includeItemsFromAllDrives:
                     types.SimpleNamespace(execute=lambda **kw: {"files": []}),
-                create=lambda body, fields=None, media_body=None, supportsAllDrives=False: (
-                    Request(body, media_body) if media_body is not None
-                    else types.SimpleNamespace(
+                create=lambda body, fields=None, supportsAllDrives=False:
+                    types.SimpleNamespace(
                         execute=lambda **kw: (drive["created"].append(body),
-                                              {"id": "new_folder_id"})[1])))
+                                              {"id": "new_folder_id"})[1]))
             return types.SimpleNamespace(files=lambda: files)
 
         colab = types.ModuleType("google.colab")
@@ -360,7 +378,12 @@ class SplitterTests(unittest.TestCase):
         discovery = types.ModuleType("googleapiclient.discovery")
         discovery.build = build
         http = types.ModuleType("googleapiclient.http")
-        http.MediaIoBaseDownload, http.MediaFileUpload = Download, Upload
+        http.MediaIoBaseDownload = Download
+        requests_transport = types.ModuleType("google.auth.transport.requests")
+        requests_transport.AuthorizedSession = Session
+        transport = types.ModuleType("google.auth.transport")
+        transport.requests = requests_transport
+        google_auth.transport = transport
         google = types.ModuleType("google")
         google.colab, google.auth = colab, google_auth
         saved = dict(sys.modules)
@@ -368,7 +391,9 @@ class SplitterTests(unittest.TestCase):
                             "google.colab.auth": colab.auth, "google.colab.drive": colab.drive,
                             "googleapiclient": api, "googleapiclient.discovery": discovery,
                             "googleapiclient.http": http, "google.auth": google_auth,
-                            "httplib2": httplib2, "google_auth_httplib2": auth_httplib2})
+                            "httplib2": httplib2, "google_auth_httplib2": auth_httplib2,
+                            "google.auth.transport": transport,
+                            "google.auth.transport.requests": requests_transport})
         try:
             import contextlib
             import io
@@ -392,6 +417,9 @@ class SplitterTests(unittest.TestCase):
                                              "parents": ["parent_folder_id"]}])
         expected = [f"CH437b_split_v{ofs.VERSION}_part_{i:03d}_of_003.xlsx" for i in (1, 2, 3)]
         self.assertEqual(sorted(drive["uploaded"]), expected)
+        self.assertEqual(drive["upload_credentials"], "credentials")
+        self.assertGreater(drive["chunks"], len(drive["uploaded"]))   # more than one chunk each,
+        self.assertGreater(drive.get("resumed", 0), 0)                # so 308 was handled
         for name, (content, parent) in drive["uploaded"].items():
             self.assertEqual(parent, "new_folder_id")
             path = self.folder / name

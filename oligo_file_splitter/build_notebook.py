@@ -55,17 +55,17 @@ def _service():
     from google.colab import auth
     auth.authenticate_user()
     from googleapiclient.discovery import build as _build
+    import google.auth
+    credentials, _ = google.auth.default()
     try:
-        import google.auth
         import google_auth_httplib2
         import httplib2
-        credentials, _ = google.auth.default()
         transport = google_auth_httplib2.AuthorizedHttp(
             credentials, http=httplib2.Http(timeout=TIMEOUT))
-        return _build("drive", "v3", http=transport)
+        return _build("drive", "v3", http=transport), credentials
     except ImportError:
         print("  (no socket timeout available on this runtime)")
-        return _build("drive", "v3")
+        return _build("drive", "v3"), credentials
 
 
 def _mount():
@@ -90,7 +90,7 @@ BUSY = ("ratelimitexceeded", "userratelimitexceeded", "quota exceeded", "backend
 STALLS = (TimeoutError, ConnectionError, BrokenPipeError, OSError)
 
 
-def _busy(exc):
+def _busy(exc):          # noqa: F821 - Busy is defined below
     """True for Drive's transient refusals and for a stalled connection."""
     status = getattr(getattr(exc, "resp", None), "status", None)
     if status in (429, 500, 502, 503, 504):
@@ -99,6 +99,8 @@ def _busy(exc):
         return True
     import socket
     import ssl
+    if isinstance(exc, Busy):
+        return True
     return isinstance(exc, STALLS + (socket.timeout, ssl.SSLError))
 
 
@@ -168,7 +170,8 @@ def _resolve(text):
         raise Stop("Paste the file's Drive link, id or path into FILE, then run again.")
     link = LINK.search(text)
     if link:
-        return _download(_service(), link.group(1) or link.group(2) or link.group(3))
+        service, _credentials = _service()
+        return _download(service, link.group(1) or link.group(2) or link.group(3))
     if os.path.exists(text):
         return text, None
     my_drive = _mount()
@@ -199,21 +202,63 @@ def _drive_folder(service, name, parent_id):
                 "the output folder")["id"]
 
 
-def _upload(service, path, folder_id):
-    from googleapiclient.http import MediaFileUpload
-    media = MediaFileUpload(str(path), resumable=True, chunksize=32 * 1024 * 1024)
-    request = service.files().create(body={{"name": os.path.basename(path),
-                                           "parents": [folder_id]}},
-                                     media_body=media, fields="id", supportsAllDrives=True)
-    response = None
-    while response is None:
-        status, response = _try(lambda: request.next_chunk(num_retries=4),
-                                "the upload")
-        if status:
-            print("\\r  " + os.path.basename(path) + " " + str(int(status.progress() * 100)) + "%",
-                  end="")
-    print("\\r  " + os.path.basename(path) + " 100%")
-    return response["id"]
+UPLOAD_URL = ("https://www.googleapis.com/upload/drive/v3/files"
+              "?uploadType=resumable&supportsAllDrives=true&fields=id")
+UPLOAD_CHUNK = 16 * 1024 * 1024        # must be a multiple of 256 KB
+
+
+class Busy(Exception):
+    """A reply Drive wants us to send again."""
+
+
+def _send(session, method, url, **kwargs):
+    """One HTTP call, with Drive's "try again" replies raised so _try can retry them."""
+    reply = session.request(method, url, timeout=TIMEOUT, **kwargs)
+    if reply.status_code == 429 or reply.status_code >= 500 or (
+            reply.status_code == 403 and any(w in reply.text.lower() for w in BUSY)):
+        raise Busy(str(reply.status_code) + " " + reply.text[:200])
+    return reply
+
+
+def _upload(credentials, path, folder_id):
+    """Upload one file, chunk by chunk, over requests rather than httplib2.
+
+    httplib2 treats Drive's "308 Resume Incomplete" - sent after every chunk of a
+    resumable upload - as a redirect, and dies on the missing Location header with
+    RedirectMissingLocation. requests reports 308 as an ordinary status, so the
+    resumable protocol works; it also honours a real timeout.
+    """
+    from google.auth.transport.requests import AuthorizedSession
+    session = AuthorizedSession(credentials)
+    name = os.path.basename(path)
+    size = os.path.getsize(path)
+    started = _try(lambda: _send(session, "POST", UPLOAD_URL,
+                                 json={{"name": name, "parents": [folder_id]}}),
+                   "the upload of " + name)
+    if started.status_code not in (200, 201) or "Location" not in started.headers:
+        raise Stop("Drive would not start the upload of " + name + ": "
+                   + str(started.status_code) + " " + started.text[:300])
+    session_uri = started.headers["Location"]
+
+    sent = 0
+    with open(path, "rb") as handle:
+        while sent < size:
+            handle.seek(sent)
+            block = handle.read(UPLOAD_CHUNK)
+            last = sent + len(block) - 1
+            headers = {{"Content-Range": "bytes " + str(sent) + "-" + str(last) + "/" + str(size)}}
+            reply = _try(lambda: _send(session, "PUT", session_uri, data=block, headers=headers),
+                         "the upload of " + name)
+            if reply.status_code in (200, 201):
+                print("\\r  " + name + " 100%" + " " * 10)
+                return reply.json()["id"]
+            if reply.status_code != 308:
+                raise Stop("Drive refused a chunk of " + name + ": "
+                           + str(reply.status_code) + " " + reply.text[:300])
+            given = reply.headers.get("Range")       # what Drive says it actually holds
+            sent = int(given.split("-")[-1]) + 1 if given else last + 1
+            print("\\r  " + name + " " + str(int(100 * sent / size)) + "%", end="")
+    raise Stop("The upload of " + name + " ended without Drive confirming the file.")
 
 
 def _need_xlsxwriter():
@@ -268,12 +313,12 @@ def run():
     if not upload_to:
         print("\\nDone: " + local_out)
         return
-    service = _service()
+    service, credentials = _service()
     folder_id = _drive_folder(service, folder_name, upload_to)
     print("\\nUploading " + str(len(result["files"])) + " file(s) to Drive folder "
           + folder_name + "/ ...")
     for path in result["files"]:
-        _upload(service, path, folder_id)
+        _upload(credentials, path, folder_id)
         os.remove(path)
     shutil.rmtree(local_out, ignore_errors=True)
     print("\\nDone: https://drive.google.com/drive/folders/" + folder_id)

@@ -1,0 +1,35 @@
+test_a_named_sheet_can_be_chosen (test_oligo_file_splitter.SplitterTests.test_a_named_sheet_can_be_chosen) ... ok
+test_csv_parts_keep_the_header_and_every_row_once (test_oligo_file_splitter.SplitterTests.test_csv_parts_keep_the_header_and_every_row_once) ... ok
+test_csv_without_a_trailing_newline_keeps_its_last_row (test_oligo_file_splitter.SplitterTests.test_csv_without_a_trailing_newline_keeps_its_last_row) ... ok
+test_empty_input_is_refused (test_oligo_file_splitter.SplitterTests.test_empty_input_is_refused) ... ok
+test_excel_keeps_text_numbers_and_dates_apart (test_oligo_file_splitter.SplitterTests.test_excel_keeps_text_numbers_and_dates_apart) ... ok
+test_excel_parts_keep_the_header_values_and_order (test_oligo_file_splitter.SplitterTests.test_excel_parts_keep_the_header_values_and_order) ... ok
+test_excel_with_a_shared_string_table_reads_the_same (test_oligo_file_splitter.SplitterTests.test_excel_with_a_shared_string_table_reads_the_same)
+Excel-saved workbooks use sharedStrings.xml; the spooled reader must handle it. ... ok
+test_notebook_cell_reads_a_link_and_writes_the_parts_back_to_drive (test_oligo_file_splitter.SplitterTests.test_notebook_cell_reads_a_link_and_writes_the_parts_back_to_drive)
+Run the generated cell against a stubbed Drive: link in, parts in a new folder. ... ok
+test_notebook_is_current_and_self_contained (test_oligo_file_splitter.SplitterTests.test_notebook_is_current_and_self_contained) ... ok
+test_old_xls_is_refused_with_advice (test_oligo_file_splitter.SplitterTests.test_old_xls_is_refused_with_advice) ... ok
+test_output_folder_sits_beside_the_input (test_oligo_file_splitter.SplitterTests.test_output_folder_sits_beside_the_input) ... ok
+test_parts_carry_the_source_stem_and_version (test_oligo_file_splitter.SplitterTests.test_parts_carry_the_source_stem_and_version) ... ok
+test_plan_matches_the_original_notebook (test_oligo_file_splitter.SplitterTests.test_plan_matches_the_original_notebook) ... ok
+test_quoted_multiline_fields_use_the_csv_module_path (test_oligo_file_splitter.SplitterTests.test_quoted_multiline_fields_use_the_csv_module_path) ... ok
+test_split_plan_is_even_complete_and_minimal (test_oligo_file_splitter.SplitterTests.test_split_plan_is_even_complete_and_minimal)
+Fewest files, nothing over the cap, sizes differing by at most one row. ... ok
+test_tsv_keeps_its_own_extension (test_oligo_file_splitter.SplitterTests.test_tsv_keeps_its_own_extension) ... ok
+
+----------------------------------------------------------------------
+Ran 16 tests in 0.160s
+
+OK
+
+----------------------------------------------------------------------
+Scale checks (synthetic files; no customer data)
+----------------------------------------------------------------------
+Excel  1,500,000 rows / 216 MB / sheet "Results", cap 696,000
+       -> 500,000 / 500,000 / 500,000   211 s, peak RSS 0.16 GB, no spool leftovers
+       verified against the source: header identical in every part, each part's first row
+       is source row 1 / 500,001 / 1,000,001, 1,500,000 rows total across the parts
+CSV    2,000,000 rows / 163 MB, cap 696,000
+       -> 666,667 / 666,667 / 666,666   1 s, peak RSS 0.23 GB
+       verified: header in every part, rows contiguous and complete, none duplicated

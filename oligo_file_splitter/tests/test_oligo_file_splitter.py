@@ -1,0 +1,336 @@
+"""Tests for the oligo file splitter.
+
+Run: python3 -m unittest discover -s tests
+"""
+import csv
+import json
+import shutil
+import sys
+import tempfile
+import types
+import unittest
+from datetime import date
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+import oligo_file_splitter as ofs  # noqa: E402
+
+try:
+    import openpyxl
+except ImportError:                 # pragma: no cover
+    openpyxl = None
+
+
+class SplitterTests(unittest.TestCase):
+    def setUp(self):
+        self.folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.folder, ignore_errors=True)
+
+    # ------------------------------------------------------------------ helpers
+    def csv_file(self, rows, name="pool.csv", header="name,sequence\n"):
+        path = self.folder / name
+        with path.open("w", newline="") as handle:
+            handle.write(header)
+            for i in range(rows):
+                handle.write(f"oligo_{i:05d},{'ACGT' * (i % 3 + 1)}\n")
+        return path
+
+    def excel_file(self, rows, name="pool.xlsx", sheets=("Oligos",)):
+        workbook = openpyxl.Workbook()
+        workbook.remove(workbook.active)
+        for title in sheets:
+            sheet = workbook.create_sheet(title)
+            sheet.append(["Name", "Sequence", "Length", "Ordered"])
+            for i in range(rows):
+                sheet.append([f"oligo_{i:05d}", "ACGT" * (i % 3 + 1), 4 * (i % 3 + 1),
+                              date(2026, 1, 1 + i % 28)])
+        path = self.folder / name
+        workbook.save(path)
+        return path
+
+    def read_part(self, path):
+        sheet = openpyxl.load_workbook(path).active
+        return [[cell.value for cell in row] for row in sheet.iter_rows()]
+
+    # ------------------------------------------------------------------ the plan
+    def test_split_plan_is_even_complete_and_minimal(self):
+        """Fewest files, nothing over the cap, sizes differing by at most one row."""
+        for total, cap in [(10, 4), (696_000, 696_000), (696_001, 696_000),
+                           (1_500_000, 696_000), (4_000_000, 696_000), (3, 5)]:
+            sizes = ofs.plan_split(total, cap)
+            self.assertEqual(sum(sizes), total)
+            self.assertLessEqual(max(sizes), cap)
+            self.assertLessEqual(max(sizes) - min(sizes), 1)
+            self.assertEqual(len(sizes), -(-total // cap))
+
+    def test_plan_matches_the_original_notebook(self):
+        self.assertEqual(ofs.plan_split(1_500_000, 696_000), [500_000] * 3)
+        self.assertEqual(ofs.plan_split(10, 4), [4, 3, 3])
+
+    def test_empty_input_is_refused(self):
+        with self.assertRaises(ofs.SplitError):
+            ofs.plan_split(0, 10)
+        with self.assertRaises(ofs.SplitError):
+            ofs.split_file(self.csv_file(0), self.folder / "out")
+
+    # ------------------------------------------------------------------ naming
+    def test_parts_carry_the_source_stem_and_version(self):
+        result = ofs.split_file(self.csv_file(10), max_rows=4)
+        self.assertEqual([p.name for p in result["files"]],
+                         [f"pool_split_v{ofs.VERSION}_part_{i:03d}_of_003.csv" for i in (1, 2, 3)])
+
+    def test_output_folder_sits_beside_the_input(self):
+        source = self.csv_file(5)
+        result = ofs.split_file(source, max_rows=2)
+        self.assertEqual(result["folder"], source.parent / "pool_parsed")
+        self.assertTrue(result["folder"].is_dir())
+
+    def test_old_xls_is_refused_with_advice(self):
+        (self.folder / "old.xls").write_bytes(b"\xd0\xcf\x11\xe0")
+        with self.assertRaises(ofs.SplitError) as caught:
+            ofs.split_file(self.folder / "old.xls")
+        self.assertIn(".xlsx", str(caught.exception))
+
+    # ------------------------------------------------------------------ CSV
+    def test_csv_parts_keep_the_header_and_every_row_once(self):
+        source = self.csv_file(1000)
+        result = ofs.split_file(source, max_rows=300)
+        self.assertEqual(result["parts"], [250, 250, 250, 250])
+        seen = []
+        for path in result["files"]:
+            with path.open(newline="") as handle:
+                rows = list(csv.reader(handle))
+            self.assertEqual(rows[0], ["name", "sequence"])
+            seen.extend(row[0] for row in rows[1:])
+        self.assertEqual(seen, [f"oligo_{i:05d}" for i in range(1000)])
+
+    def test_csv_without_a_trailing_newline_keeps_its_last_row(self):
+        path = self.folder / "tail.csv"
+        path.write_text("name,sequence\na,ACGT\nb,TTTT")
+        result = ofs.split_file(path, max_rows=1)
+        self.assertEqual(result["rows"], 2)
+        self.assertEqual(Path(result["files"][-1]).read_text(), "name,sequence\nb,TTTT\n")
+
+    def test_quoted_multiline_fields_use_the_csv_module_path(self):
+        path = self.folder / "quoted.csv"
+        with path.open("w", newline="") as handle:
+            writer = csv.writer(handle)
+            writer.writerow(["name", "note"])
+            writer.writerow(["a", "line one\nline two"])
+            writer.writerow(["b", "plain"])
+            writer.writerow(["c", "another\nwrapped"])
+        result = ofs.split_file(path, max_rows=2)
+        self.assertEqual(result["rows"], 3)
+        rows = []
+        for part in result["files"]:
+            with part.open(newline="") as handle:
+                rows.extend(list(csv.reader(handle))[1:])
+        self.assertEqual(rows, [["a", "line one\nline two"], ["b", "plain"],
+                                ["c", "another\nwrapped"]])
+
+    def test_tsv_keeps_its_own_extension(self):
+        path = self.folder / "pool.tsv"
+        path.write_text("name\tseq\na\tACGT\nb\tTTTT\n")
+        result = ofs.split_file(path, max_rows=1)
+        self.assertTrue(all(p.suffix == ".tsv" for p in result["files"]))
+
+    # ------------------------------------------------------------------ Excel
+    @unittest.skipIf(openpyxl is None, "openpyxl is not installed")
+    def test_excel_parts_keep_the_header_values_and_order(self):
+        source = self.excel_file(100)
+        result = ofs.split_file(source, max_rows=40)
+        self.assertEqual(result["parts"], [34, 33, 33])
+        names = []
+        for path in result["files"]:
+            rows = self.read_part(path)
+            self.assertEqual(rows[0], ["Name", "Sequence", "Length", "Ordered"])
+            names.extend(row[0] for row in rows[1:])
+        self.assertEqual(names, [f"oligo_{i:05d}" for i in range(100)])
+
+    @unittest.skipIf(openpyxl is None, "openpyxl is not installed")
+    def test_excel_keeps_text_numbers_and_dates_apart(self):
+        source = self.excel_file(3)
+        result = ofs.split_file(source, max_rows=10)
+        first = self.read_part(result["files"][0])[1]
+        self.assertEqual(first[0], "oligo_00000")
+        self.assertEqual(first[2], 4)                       # a number, not "4"
+        self.assertEqual(str(first[3])[:10], "2026-01-01")  # a date, not a serial number
+
+    @unittest.skipIf(openpyxl is None, "openpyxl is not installed")
+    def test_a_named_sheet_can_be_chosen(self):
+        source = self.excel_file(10, sheets=("Summary", "Results"))
+        default = ofs.split_file(source, self.folder / "a", max_rows=100)
+        self.assertEqual(default["sheet"], "Summary")       # the first sheet
+        chosen = ofs.split_file(source, self.folder / "b", max_rows=100, sheet_name="results")
+        self.assertEqual(chosen["sheet"], "Results")        # by name, case-insensitively
+        self.assertEqual(openpyxl.load_workbook(chosen["files"][0]).active.title, "Results")
+        with self.assertRaises(ofs.SplitError):
+            ofs.split_file(source, self.folder / "c", sheet_name="Nope")
+
+    @unittest.skipIf(openpyxl is None, "openpyxl is not installed")
+    def test_excel_with_a_shared_string_table_reads_the_same(self):
+        """Excel-saved workbooks use sharedStrings.xml; the spooled reader must handle it."""
+        source = self.excel_file(5)
+        import zipfile
+        with zipfile.ZipFile(source) as zf:
+            self.assertNotIn("xl/sharedStrings.xml", zf.namelist())   # openpyxl writes inline
+        shared = self.folder / "shared.xlsx"
+        self.rewrite_with_shared_strings(source, shared)
+        with zipfile.ZipFile(shared) as zf:
+            self.assertIn("xl/sharedStrings.xml", zf.namelist())
+        result = ofs.split_file(shared, self.folder / "shared_out", max_rows=10)
+        rows = self.read_part(result["files"][0])
+        self.assertEqual(rows[0][0], "Name")
+        self.assertEqual(rows[1][0], "oligo_00000")
+
+    def rewrite_with_shared_strings(self, source, target):
+        """Rebuild a workbook the way Excel saves one: strings in a shared table."""
+        import re
+        import zipfile
+        with zipfile.ZipFile(source) as zf:
+            names = zf.namelist()
+            blobs = {name: zf.read(name) for name in names}
+        sheet = [n for n in names if n.startswith("xl/worksheets/sheet")][0]
+        xml = blobs[sheet].decode("utf-8")
+        table = []
+
+        def swap(match):
+            text = re.search(r"<t[^>]*>(.*?)</t>", match.group(0), re.S)
+            if text is None:
+                return match.group(0)
+            value = text.group(1)
+            if value not in table:
+                table.append(value)
+            attrs = match.group(1).replace('t="inlineStr"', 't="s"')
+            return f"<c{attrs}><v>{table.index(value)}</v></c>"
+
+        xml = re.sub(r'<c([^>]*t="inlineStr"[^>]*)>.*?</c>', swap, xml, flags=re.S)
+        blobs[sheet] = xml.encode("utf-8")
+        strings = "".join(f"<si><t>{value}</t></si>" for value in table)
+        blobs["xl/sharedStrings.xml"] = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+            f'count="{len(table)}" uniqueCount="{len(table)}">{strings}</sst>').encode("utf-8")
+        rels = blobs["xl/_rels/workbook.xml.rels"].decode("utf-8").replace(
+            "</Relationships>",
+            '<Relationship Id="rIdSS" Type="http://schemas.openxmlformats.org/officeDocument'
+            '/2006/relationships/sharedStrings" Target="sharedStrings.xml"/></Relationships>')
+        blobs["xl/_rels/workbook.xml.rels"] = rels.encode("utf-8")
+        content = blobs["[Content_Types].xml"].decode("utf-8").replace(
+            "</Types>",
+            '<Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxml'
+            'formats-officedocument.spreadsheetml.sharedStrings+xml"/></Types>')
+        blobs["[Content_Types].xml"] = content.encode("utf-8")
+        with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as out:
+            for name in list(blobs):
+                out.writestr(name, blobs[name])
+
+    # ------------------------------------------------------------------ the notebook
+    def notebook_cell(self):
+        notebook = json.loads((ROOT / "Oligo_File_Splitter.ipynb").read_text())
+        return "".join(notebook["cells"][1]["source"])
+
+    def test_notebook_is_current_and_self_contained(self):
+        cell = self.notebook_cell()
+        compile(cell, "cell", "exec")
+        module = (ROOT / "oligo_file_splitter.py").read_text()
+        self.assertIn(module, cell)                  # the notebook ships this exact module
+        self.assertIn("authenticate_user", cell)     # Drive is read as the signed-in user,
+        self.assertIn("get_media", cell)             # through the API, so private files work
+        self.assertIn("MediaFileUpload", cell)       # and the parts are written back
+
+    @unittest.skipIf(openpyxl is None, "openpyxl is not installed")
+    def test_notebook_cell_reads_a_link_and_writes_the_parts_back_to_drive(self):
+        """Run the generated cell against a stubbed Drive: link in, parts in a new folder."""
+        source = self.excel_file(10, name="CH437b.xlsx")
+        blob = source.read_bytes()
+        work = self.folder / "content"
+        work.mkdir()
+        cell = (self.notebook_cell()
+                .replace('FILE = ""',
+                         'FILE = "https://drive.google.com/file/d/1kkrmMTRMH3ogp_hg_ECiIxKL/view"')
+                .replace("ROWS_PER_FILE = 696000", "ROWS_PER_FILE = 4")
+                .replace('WORK = "/content"', f"WORK = {str(work)!r}"))
+        drive = {"created": [], "uploaded": {}}
+
+        class Download:
+            def __init__(self, handle, request, chunksize=0):
+                self.handle, self.request = handle, request
+
+            def next_chunk(self):
+                self.handle.write(self.request["data"])
+                return types.SimpleNamespace(progress=lambda: 1.0), True
+
+        class Upload:
+            def __init__(self, path, resumable=False, chunksize=0):
+                self.path = path
+
+        class Request:
+            def __init__(self, body, media):
+                self.body, self.media = body, media
+
+            def next_chunk(self):
+                drive["uploaded"][self.body["name"]] = (
+                    Path(self.media.path).read_bytes(), self.body["parents"][0])
+                return None, {"id": "file_" + self.body["name"]}
+
+        def build(service, version):
+            drive["service"] = (service, version)
+            files = types.SimpleNamespace(
+                get=lambda fileId, fields, supportsAllDrives: types.SimpleNamespace(
+                    execute=lambda: {"name": "CH437b.xlsx", "size": str(len(blob)),
+                                     "parents": ["parent_folder_id"]}),
+                get_media=lambda fileId, supportsAllDrives: {"data": blob},
+                list=lambda q, fields, pageSize, supportsAllDrives, includeItemsFromAllDrives:
+                    types.SimpleNamespace(execute=lambda: {"files": []}),
+                create=lambda body, fields=None, media_body=None, supportsAllDrives=False: (
+                    Request(body, media_body) if media_body is not None
+                    else types.SimpleNamespace(
+                        execute=lambda: (drive["created"].append(body),
+                                         {"id": "new_folder_id"})[1])))
+            return types.SimpleNamespace(files=lambda: files)
+
+        colab = types.ModuleType("google.colab")
+        colab.auth = types.SimpleNamespace(authenticate_user=lambda: drive.setdefault("auth", True))
+        colab.drive = types.SimpleNamespace(mount=lambda point: self.fail("should not mount"))
+        api = types.ModuleType("googleapiclient")
+        discovery = types.ModuleType("googleapiclient.discovery")
+        discovery.build = build
+        http = types.ModuleType("googleapiclient.http")
+        http.MediaIoBaseDownload, http.MediaFileUpload = Download, Upload
+        saved = dict(sys.modules)
+        sys.modules.update({"google": types.ModuleType("google"), "google.colab": colab,
+                            "google.colab.auth": colab.auth, "google.colab.drive": colab.drive,
+                            "googleapiclient": api, "googleapiclient.discovery": discovery,
+                            "googleapiclient.http": http})
+        try:
+            import contextlib
+            import io
+            printed = io.StringIO()
+            with contextlib.redirect_stdout(printed):
+                exec(compile(cell, "splitter_cell", "exec"), {"__name__": "__main__"})
+        finally:
+            sys.modules.clear()
+            sys.modules.update(saved)
+
+        self.assertTrue(drive.get("auth"))                                   # signed in
+        self.assertEqual(drive["service"], ("drive", "v3"))
+        self.assertEqual(drive["created"], [{"name": "CH437b_parsed",       # folder beside input
+                                             "mimeType": "application/vnd.google-apps.folder",
+                                             "parents": ["parent_folder_id"]}])
+        expected = [f"CH437b_split_v{ofs.VERSION}_part_{i:03d}_of_003.xlsx" for i in (1, 2, 3)]
+        self.assertEqual(sorted(drive["uploaded"]), expected)
+        for name, (content, parent) in drive["uploaded"].items():
+            self.assertEqual(parent, "new_folder_id")
+            path = self.folder / name
+            path.write_bytes(content)
+            rows = self.read_part(path)
+            self.assertEqual(rows[0], ["Name", "Sequence", "Length", "Ordered"])
+            self.assertGreater(len(rows), 1)
+        self.assertEqual(list(work.glob("*_parsed")), [])        # scratch copies cleaned up
+        self.assertIn("drive.google.com/drive/folders/new_folder_id", printed.getvalue())
+
+
+if __name__ == "__main__":
+    unittest.main()
